@@ -3,6 +3,7 @@ import { BudgetCalendarPicker } from "@/components/BudgetCalendarPicker";
 import { BudgetLiveView } from "@/components/BudgetLiveView";
 import { BudgetSnapshotPanel } from "@/components/BudgetSnapshotPanel";
 import { FlashError } from "@/components/FlashError";
+import { requireBudget, roleAtLeast } from "@/lib/budget-context";
 import { getBudgetRows, getBudgetSnapshot } from "@/lib/budget-data";
 import {
   currentBudgetMonth,
@@ -25,7 +26,7 @@ function resolveAsParam(raw: string | undefined): string | null {
 export default async function BudgetPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; assigned?: string; as?: string }>;
+  searchParams: Promise<{ error?: string; as?: string }>;
 }) {
   const params = await searchParams;
   const as = resolveAsParam(params.as);
@@ -142,23 +143,23 @@ export default async function BudgetPage({
       });
     }
   }
-  const groups = [...groupMap.values()];
-  const assignedCents = params.assigned ? Number(params.assigned) : null;
+  // Groups without categories still need a way to be renamed or removed.
+  const groups = allGroups.map(
+    (group) =>
+      groupMap.get(group.id) ?? { groupId: group.id, groupName: group.name, categories: [] },
+  );
+  const { role } = await requireBudget("viewer");
 
   return (
     <BudgetLiveView
       month={month}
+      canEdit={roleAtLeast(role, "editor")}
       liveMonth={liveMonth}
       groups={groups}
       allGroups={allGroups}
       rows={rows}
       readyToAssignCents={readyToAssignCents}
       error={params.error}
-      assignedCents={
-        assignedCents != null && Number.isFinite(assignedCents)
-          ? assignedCents
-          : null
-      }
     />
   );
 }

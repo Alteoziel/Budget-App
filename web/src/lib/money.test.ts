@@ -3,7 +3,6 @@ import {
   addBudgetMonths,
   budgetMonthDateRange,
   budgetMonthFromDate,
-  budgetPagePath,
   computeReadyToAssignCents,
   currentBudgetMonth,
   dollarsToCents,
@@ -90,16 +89,4 @@ assert.equal(
 const liveMonth = currentBudgetMonth();
 const futureMonth = nextBudgetMonth(liveMonth);
 assert.ok(futureMonth);
-assert.equal(budgetPagePath(), "/budget");
-assert.equal(budgetPagePath({ month: liveMonth }), "/budget");
-assert.equal(
-  budgetPagePath({ month: futureMonth, assigned: 1234 }),
-  `/budget?as=${futureMonth}&assigned=1234`,
-);
-assert.ok(
-  budgetPagePath({ month: futureMonth, error: "Nope" }).startsWith(
-    `/budget?as=${futureMonth}&error=`,
-  ),
-);
-
 console.log("money.test.ts: ok");

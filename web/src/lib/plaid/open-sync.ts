@@ -8,6 +8,23 @@
  */
 export const PLAID_OPEN_SYNC_DEBOUNCE_MS = 60 * 60 * 1000;
 
+/** Wait this long after a sync that failed or never finished. */
+export const PLAID_RETRY_AFTER_MS = 5 * 60 * 1000;
+
+export type RecentRun = {
+  started_at: string;
+  finished_at: string | null;
+  errors: string | null;
+  source: string;
+};
+
+/** Whether a recent sync means opening the app should not start another. */
+export function blocksOpenSync(run: RecentRun, nowMs = Date.now()): boolean {
+  const age = nowMs - Date.parse(run.started_at);
+  const succeeded = run.finished_at != null && !run.errors;
+  return age < (succeeded ? PLAID_OPEN_SYNC_DEBOUNCE_MS : PLAID_RETRY_AFTER_MS);
+}
+
 /** Compact status line for the open-app bank sync toast. */
 export function formatOpenSyncNotice(input: {
   skipped?: boolean;

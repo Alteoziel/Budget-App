@@ -19,17 +19,27 @@ export function roleAtLeast(have: BudgetRole | null | undefined, need: BudgetRol
   return ROLE_RANK[have] >= ROLE_RANK[need];
 }
 
-/** Deduped per request — layout + pages share one membership load. */
-export const listUserBudgets = cache(async (): Promise<Array<Budget & { role: BudgetRole }>> => {
+/**
+ * The signed-in user, checked with Supabase once per request. Calling
+ * `auth.getUser()` directly costs a network round trip every time.
+ */
+export const getCurrentUser = cache(async () => {
   const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
+  return user;
+});
+
+/** Deduped per request — layout + pages share one membership load. */
+export const listUserBudgets = cache(async (): Promise<Array<Budget & { role: BudgetRole }>> => {
+  const supabase = await createClient();
+  const user = await getCurrentUser();
   if (!user) return [];
 
   const { data: memberships, error } = await supabase
     .from("budget_members")
-    .select("role, budget_id")
+    .select("role,budgets(id,name,created_by)")
     .eq("user_id", user.id);
   if (error) {
     throw new Error(
@@ -37,28 +47,10 @@ export const listUserBudgets = cache(async (): Promise<Array<Budget & { role: Bu
     );
   }
 
-  const ids = (memberships ?? []).map((m) => m.budget_id as string).filter(Boolean);
-  if (!ids.length) return [];
-
-  const { data: budgetRows, error: budgetError } = await supabase
-    .from("budgets")
-    .select("id, name, created_by")
-    .in("id", ids);
-  if (budgetError) {
-    throw new Error(
-      `Could not load budgets (${budgetError.message}). If this is a new deploy, apply supabase/migrations in order.`,
-    );
-  }
-
-  const byId = new Map((budgetRows ?? []).map((b) => [b.id as string, b as Budget]));
-
-  return (memberships ?? [])
-    .map((row) => {
-      const b = byId.get(row.budget_id as string);
-      if (!b) return null;
-      return { ...b, role: row.role as BudgetRole };
-    })
-    .filter(Boolean) as Array<Budget & { role: BudgetRole }>;
+  return (memberships ?? []).flatMap((row) => {
+    const budget = row.budgets as unknown as Budget | null;
+    return budget ? [{ ...budget, role: row.role as BudgetRole }] : [];
+  });
 });
 
 /** Deduped per request. */
@@ -68,29 +60,23 @@ export const resolveActiveBudget = cache(async (): Promise<{
   userId: string;
 } | null> => {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) return null;
 
   const cookieStore = await cookies();
   const cookieBudgetId = cookieStore.get(BUDGET_COOKIE)?.value;
 
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("current_budget_id")
-    .eq("id", user.id)
-    .maybeSingle();
+  const [{ data: profile }, budgets] = await Promise.all([
+    supabase
+      .from("profiles")
+      .select("current_budget_id")
+      .eq("id", user.id)
+      .maybeSingle(),
+    listUserBudgets(),
+  ]);
 
   const preferred =
     cookieBudgetId || (profile?.current_budget_id as string | null) || null;
-
-  let budgets: Array<Budget & { role: BudgetRole }>;
-  try {
-    budgets = await listUserBudgets();
-  } catch (err) {
-    throw err instanceof Error ? err : new Error("Could not load budgets.");
-  }
 
   if (budgets.length === 0) {
     const created = await supabase
@@ -137,9 +123,7 @@ export const resolveActiveBudget = cache(async (): Promise<{
 
 export const requireBudget = cache(async (minRole: BudgetRole = "viewer") => {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) redirect("/login");
   if (!hasRecentPrimarySignIn(user.last_sign_in_at)) {
     await supabase.auth.signOut();

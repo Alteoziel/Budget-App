@@ -107,7 +107,7 @@ export function AddTransactionFab({
                     />
                   </label>
                   <label className="block min-w-0 text-sm font-semibold text-ink-700">
-                    Payee
+                    Where
                     <input
                       name="payee"
                       placeholder="Grocery store"
@@ -141,19 +141,19 @@ export function AddTransactionFab({
                       />
                     </label>
                     <label className="block min-w-0 text-sm font-semibold text-ink-700">
-                      Direction
+                      Type
                       <select
                         name="direction"
                         defaultValue="outflow"
                         className={fieldClass}
                       >
-                        <option value="outflow">Outflow</option>
-                        <option value="inflow">Inflow</option>
+                        <option value="outflow">Spent</option>
+                        <option value="inflow">Received</option>
                       </select>
                     </label>
                   </div>
                   <label className="block min-w-0 text-sm font-semibold text-ink-700">
-                    Memo
+                    Note
                     <input
                       name="memo"
                       placeholder="Optional note"
@@ -179,9 +179,9 @@ export function AddTransactionFab({
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="fixed right-3 top-[max(4.5rem,calc(env(safe-area-inset-top)+3.75rem))] z-50 rounded-2xl bg-ink-900 px-3 py-2.5 text-sm font-bold text-sand-50 shadow-lg ring-1 ring-ink-900/20 hover:bg-ink-800 lg:right-8"
+        className="min-h-11 touch-manipulation rounded-lg bg-moss-500 px-4 text-sm font-semibold text-sand-50 hover:bg-moss-600"
       >
-        Add Transaction
+        Add
       </button>
       {panel}
     </>

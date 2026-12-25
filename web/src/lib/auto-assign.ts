@@ -1,29 +1,33 @@
 /**
- * Distribute Ready-to-Assign cents across categories by percent and/or fixed shares.
- * Desired amounts that exceed the pool return an error rather than silently truncating.
+ * “Assign for me”. Each category has at most one rule:
  *
- * Priority mode funds categories in AP order (1 before 2…), filling each toward its
- * goal (or auto:# amount when no goal). Same priorities split evenly.
+ *   fixed   gets the same dollar amount each time
+ *   share   gets a percentage of the money that is ready to assign
+ *   goal    is topped up to its goal, lowest order number first
+ *
+ * Fixed amounts go first, then shares, then goals with whatever is left.
  */
 
-export type AssignMode = "percent" | "fixed";
-export type AutoAssignMode = "regular" | "priority";
+export type AssignRule =
+  | { kind: "none" }
+  | { kind: "fixed"; cents: number }
+  | { kind: "share"; percent: number }
+  | { kind: "goal"; order: number };
 
-export type AutoAssignInput = {
-  categoryId: string;
-  assignMode: AssignMode;
+export type AssignRuleKind = AssignRule["kind"];
+
+export type RuleColumns = {
+  assignMode: "percent" | "fixed";
   assignPercent: number;
   assignFixedCents: number;
-  currentAssignedCents: number;
+  assignPriority: number;
+  goalCents: number | null;
 };
 
-export type PriorityAssignInput = {
+export type AutoAssignRow = RuleColumns & {
   categoryId: string;
-  /** Lower positive numbers fund first. 0 = excluded. */
-  assignPriority: number;
-  /** Remaining cents needed to be “full” for this run. */
-  needCents: number;
-  currentAssignedCents: number;
+  assignedCents: number;
+  availableCents: number;
 };
 
 export type AutoAssignResult = {
@@ -32,215 +36,112 @@ export type AutoAssignResult = {
   addedCents: number;
 };
 
-/**
- * How many cents Priority auto-assign still needs to put into a category.
- * Prefers underfunded goals; otherwise uses auto:# as the amount to add.
- */
-export function priorityNeedCents(input: {
-  goalCents: number | null | undefined;
-  availableCents: number;
-  assignFixedCents: number;
-}): number {
-  if (input.goalCents != null && Number.isFinite(input.goalCents) && input.goalCents > 0) {
-    return Math.max(
-      0,
-      Math.round(input.goalCents) - Math.round(input.availableCents),
-    );
+const positive = (value: number) => (Number.isFinite(value) && value > 0 ? value : 0);
+
+/** The one rule the stored settings amount to, as shown on the category. */
+export function assignRule(row: RuleColumns): AssignRule {
+  if (positive(row.assignPriority) && positive(row.goalCents ?? 0)) {
+    return { kind: "goal", order: row.assignPriority };
   }
-  if (Number.isFinite(input.assignFixedCents) && input.assignFixedCents > 0) {
-    return Math.floor(input.assignFixedCents);
+  if (row.assignMode === "fixed") {
+    const cents = Math.floor(positive(row.assignFixedCents));
+    return cents > 0 ? { kind: "fixed", cents } : { kind: "none" };
   }
-  return 0;
+  const percent = positive(row.assignPercent);
+  return percent > 0 ? { kind: "share", percent } : { kind: "none" };
 }
 
-function isActive(c: AutoAssignInput): boolean {
-  if (c.assignMode === "fixed") {
-    return Number.isFinite(c.assignFixedCents) && c.assignFixedCents > 0;
+/** Split whole cents by weight; the largest remainders get the spare cents. */
+function splitByWeight(total: number, weights: number[]): number[] {
+  const sum = weights.reduce((a, b) => a + b, 0);
+  if (total <= 0 || sum <= 0) return weights.map(() => 0);
+  const exact = weights.map((weight) => (total * weight) / sum);
+  const parts = exact.map(Math.floor);
+  let spare = total - parts.reduce((a, b) => a + b, 0);
+  const order = exact
+    .map((value, i) => ({ i, rest: value - Math.floor(value) }))
+    .sort((a, b) => b.rest - a.rest || a.i - b.i);
+  for (const { i } of order) {
+    if (spare <= 0) break;
+    parts[i]! += 1;
+    spare -= 1;
   }
-  return Number.isFinite(c.assignPercent) && c.assignPercent > 0;
+  return parts;
 }
 
-export function distributeByPercent(
-  readyToAssignCents: number,
-  categories: AutoAssignInput[],
-): { assignments: AutoAssignResult[]; totalAdded: number; error?: string } {
-  if (!Number.isFinite(readyToAssignCents) || readyToAssignCents <= 0) {
-    return { assignments: [], totalAdded: 0, error: "Nothing ready to assign." };
-  }
-
-  const active = categories.filter(isActive);
-  if (active.length === 0) {
-    return {
-      assignments: [],
-      totalAdded: 0,
-      error: "Set auto:% or auto:# on categories before auto-assigning.",
-    };
-  }
-
-  const pool = Math.floor(readyToAssignCents);
-  const percentCats = active.filter((c) => c.assignMode !== "fixed");
-  const fixedCats = active.filter((c) => c.assignMode === "fixed");
-
-  const totalPercent = percentCats.reduce((sum, c) => sum + c.assignPercent, 0);
-  if (totalPercent > 100.0001) {
-    return {
-      assignments: [],
-      totalAdded: 0,
-      error: `Category percentages total ${totalPercent.toFixed(1)}% (max 100%).`,
-    };
-  }
-
-  const fixedDesired = fixedCats.reduce((sum, c) => sum + Math.floor(c.assignFixedCents), 0);
-  const percentBudget = Math.min(pool, Math.floor((pool * totalPercent) / 100));
-  if (fixedDesired + percentBudget > pool) {
-    return {
-      assignments: [],
-      totalAdded: 0,
-      error: `Auto-assign needs $${((fixedDesired + percentBudget) / 100).toFixed(2)} but only $${(pool / 100).toFixed(2)} is ready.`,
-    };
-  }
-
-  const rawPercent = percentCats.map((c) => {
-    const exact = (pool * c.assignPercent) / 100;
-    const floor = Math.floor(exact);
-    return { ...c, floor, frac: exact - floor };
-  });
-
-  let allocatedPercent = rawPercent.reduce((sum, r) => sum + r.floor, 0);
-  let remainder = percentBudget - allocatedPercent;
-
-  const byPriority = [...rawPercent].sort(
-    (a, b) => b.assignPercent - a.assignPercent || b.frac - a.frac,
-  );
-  const bonus = new Map<string, number>();
-  for (const row of byPriority) {
-    if (remainder <= 0) break;
-    bonus.set(row.categoryId, (bonus.get(row.categoryId) ?? 0) + 1);
-    remainder -= 1;
-    allocatedPercent += 1;
-  }
-
-  const assignments: AutoAssignResult[] = [
-    ...rawPercent.map((row) => {
-      const added = row.floor + (bonus.get(row.categoryId) ?? 0);
-      return {
-        categoryId: row.categoryId,
-        addedCents: added,
-        assignedCents: row.currentAssignedCents + added,
-      };
-    }),
-    ...fixedCats.map((row) => {
-      const added = Math.floor(row.assignFixedCents);
-      return {
-        categoryId: row.categoryId,
-        addedCents: added,
-        assignedCents: row.currentAssignedCents + added,
-      };
-    }),
-  ];
-
-  const totalAdded = assignments.reduce((sum, a) => sum + a.addedCents, 0);
-  return { assignments, totalAdded };
-}
-
-/**
- * Fund categories in Auto Priority (AP) order. Within the same priority, split
- * evenly until each is filled or the pool can’t cover everyone — then hand out
- * leftover cents as evenly as possible.
- */
-export function distributeByPriority(
-  readyToAssignCents: number,
-  categories: PriorityAssignInput[],
-): { assignments: AutoAssignResult[]; totalAdded: number; error?: string } {
-  if (!Number.isFinite(readyToAssignCents) || readyToAssignCents <= 0) {
-    return { assignments: [], totalAdded: 0, error: "Nothing ready to assign." };
-  }
-
-  const active = categories.filter(
-    (c) =>
-      Number.isFinite(c.assignPriority) &&
-      c.assignPriority > 0 &&
-      Number.isFinite(c.needCents) &&
-      c.needCents > 0,
-  );
-  if (active.length === 0) {
-    return {
-      assignments: [],
-      totalAdded: 0,
-      error:
-        "Set AP on categories and give them a goal (or auto:#) before Priority auto-assign.",
-    };
-  }
-
-  let pool = Math.floor(readyToAssignCents);
-  const added = new Map<string, number>();
-  for (const cat of active) added.set(cat.categoryId, 0);
-
-  const remainingNeed = new Map(
-    active.map((c) => [c.categoryId, Math.floor(c.needCents)] as const),
-  );
-  const byId = new Map(active.map((c) => [c.categoryId, c]));
-
-  const priorities = [
-    ...new Set(active.map((c) => c.assignPriority)),
-  ].sort((a, b) => a - b);
-
-  for (const priority of priorities) {
-    if (pool <= 0) break;
-
-    // Stable order within a tier for leftover cent distribution.
-    const tier = active
-      .filter((c) => c.assignPriority === priority)
-      .map((c) => c.categoryId);
-
-    while (pool > 0) {
-      const open = tier.filter((id) => (remainingNeed.get(id) ?? 0) > 0);
-      if (open.length === 0) break;
-
-      if (pool < open.length) {
-        for (let i = 0; i < pool; i += 1) {
-          const id = open[i]!;
-          added.set(id, (added.get(id) ?? 0) + 1);
-          remainingNeed.set(id, (remainingNeed.get(id) ?? 0) - 1);
-        }
-        pool = 0;
-        break;
-      }
-
-      const share = Math.floor(pool / open.length);
-      let givenThisRound = 0;
-      for (const id of open) {
-        const need = remainingNeed.get(id) ?? 0;
-        const give = Math.min(share, need);
-        if (give <= 0) continue;
-        added.set(id, (added.get(id) ?? 0) + give);
-        remainingNeed.set(id, need - give);
-        pool -= give;
-        givenThisRound += give;
-      }
-      // Safety: if nothing moved (shouldn’t happen), stop the tier.
-      if (givenThisRound <= 0) break;
+/** Fill needs evenly, handing on whatever a full category doesn’t take. */
+function fillEvenly(pool: number, needs: number[]): number[] {
+  const given = needs.map(() => 0);
+  let left = pool;
+  for (;;) {
+    const open = needs.flatMap((need, i) => (need > given[i]! ? [i] : []));
+    if (left <= 0 || open.length === 0) return given;
+    const share = Math.max(1, Math.floor(left / open.length));
+    for (const i of open) {
+      const amount = Math.min(share, needs[i]! - given[i]!, left);
+      given[i]! += amount;
+      left -= amount;
     }
   }
+}
 
-  const assignments: AutoAssignResult[] = [...added.entries()]
-    .filter(([, cents]) => cents > 0)
-    .map(([categoryId, addedCents]) => {
-      const current = byId.get(categoryId)?.currentAssignedCents ?? 0;
-      return {
-        categoryId,
-        addedCents,
-        assignedCents: current + addedCents,
-      };
-    });
+export function planAutoAssign(
+  readyCents: number,
+  rows: AutoAssignRow[],
+): { assignments: AutoAssignResult[]; totalAdded: number; error?: string } {
+  const none = (error: string) => ({ assignments: [], totalAdded: 0, error });
+  const pool = Math.floor(positive(readyCents));
+  if (pool <= 0) return none("There’s nothing left to assign.");
 
-  const totalAdded = assignments.reduce((sum, a) => sum + a.addedCents, 0);
-  if (totalAdded <= 0) {
-    return {
-      assignments: [],
-      totalAdded: 0,
-      error: "Nothing to Priority auto-assign.",
-    };
+  const rules = rows.map((row) => ({ row, rule: assignRule(row) }));
+  if (rules.every(({ rule }) => rule.kind === "none")) {
+    return none("Open a category and choose what “Assign for me” should give it.");
   }
-  return { assignments, totalAdded };
+
+  const added = new Map<string, number>();
+  let left = pool;
+  const give = (categoryId: string, cents: number) => {
+    if (cents <= 0) return;
+    added.set(categoryId, (added.get(categoryId) ?? 0) + cents);
+    left -= cents;
+  };
+
+  for (const { row, rule } of rules) {
+    if (rule.kind === "fixed") give(row.categoryId, Math.min(rule.cents, left));
+  }
+
+  const shares = rules.flatMap(({ row, rule }) =>
+    rule.kind === "share" ? [{ id: row.categoryId, percent: rule.percent }] : [],
+  );
+  const percentTotal = shares.reduce((sum, share) => sum + share.percent, 0);
+  if (percentTotal > 100.0001) {
+    return none(
+      `Your categories ask for ${Number(percentTotal.toFixed(1))}% in total. Lower some so they add up to 100% or less.`,
+    );
+  }
+  const shareBudget = Math.min(left, Math.floor((pool * percentTotal) / 100 + 1e-6));
+  splitByWeight(shareBudget, shares.map((share) => share.percent)).forEach((cents, i) =>
+    give(shares[i]!.id, cents),
+  );
+
+  const goals = rules.flatMap(({ row, rule }) =>
+    rule.kind === "goal"
+      ? [{ id: row.categoryId, order: rule.order, need: Math.max(0, row.goalCents! - row.availableCents) }]
+      : [],
+  );
+  for (const order of [...new Set(goals.map((goal) => goal.order))].sort((a, b) => a - b)) {
+    const tier = goals.filter((goal) => goal.order === order);
+    fillEvenly(left, tier.map((goal) => goal.need)).forEach((cents, i) => give(tier[i]!.id, cents));
+  }
+
+  if (added.size === 0) return none("Your goals are already full, so nothing was assigned.");
+  const assignedNow = new Map(rows.map((row) => [row.categoryId, row.assignedCents]));
+  return {
+    assignments: [...added].map(([categoryId, addedCents]) => ({
+      categoryId,
+      addedCents,
+      assignedCents: assignedNow.get(categoryId)! + addedCents,
+    })),
+    totalAdded: pool - left,
+  };
 }

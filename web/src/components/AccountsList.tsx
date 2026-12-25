@@ -2,10 +2,17 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useTransition } from "react";
-import { DeleteAccountButton } from "@/components/DeleteAccountButton";
+import { useState, useTransition } from "react";
 import { Money } from "@/components/Money";
 import { setAccountIncludeInTotalAction } from "@/lib/actions";
+
+const ACCOUNT_LABELS: Record<string, string> = {
+  checking: "Checking",
+  savings: "Savings",
+  credit: "Credit card",
+  cash: "Cash",
+  other: "Other",
+};
 
 type AccountRow = {
   id: string;
@@ -18,24 +25,27 @@ type AccountRow = {
 export function AccountsList({ accounts }: { accounts: AccountRow[] }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
+  const [choosing, setChoosing] = useState(false);
 
   if (accounts.length === 0) {
     return (
       <p className="px-4 py-8 text-center text-sm text-ink-600">
-        No accounts yet. Add one below or import a YNAB CSV.
+        No accounts yet. Connect your bank in Settings, or add one below.
       </p>
     );
   }
 
   return (
+    <>
     <ul className={`divide-y divide-ink-900/5 ${pending ? "opacity-80" : ""}`}>
       {accounts.map((account) => (
         <li
           key={account.id}
-          className={`flex items-center gap-2 px-4 py-4 transition hover:bg-sand-100 ${
+          className={`flex items-center gap-3 px-4 py-2 ${
             account.include_in_total ? "" : "opacity-60"
           }`}
         >
+          {choosing ? (
           <label
             className="flex shrink-0 cursor-pointer items-center"
             title={
@@ -49,7 +59,7 @@ export function AccountsList({ accounts }: { accounts: AccountRow[] }) {
             </span>
             <input
               type="checkbox"
-              className="size-4 rounded border-ink-900/20"
+              className="size-5 rounded border-ink-900/20"
               checked={account.include_in_total}
               disabled={pending}
               onChange={(event) => {
@@ -64,28 +74,35 @@ export function AccountsList({ accounts }: { accounts: AccountRow[] }) {
               }}
             />
           </label>
+          ) : null}
           <Link
             href={`/accounts/${account.id}`}
-            className="flex min-w-0 flex-1 items-center justify-between gap-3"
+            className="flex min-h-14 min-w-0 flex-1 touch-manipulation items-center justify-between gap-3"
           >
             <div className="min-w-0">
               <p className="truncate font-semibold text-ink-900">{account.name}</p>
-              <p className="text-xs uppercase tracking-wide text-ink-600">
-                {account.account_type}
-                {!account.include_in_total ? " · excluded from total" : ""}
+              <p className="text-[13px] text-ink-500">
+                {ACCOUNT_LABELS[account.account_type] ?? "Account"}
+                {!account.include_in_total ? " · not in total" : ""}
               </p>
             </div>
-            <p className="shrink-0 font-bold">
-              <Money cents={account.balanceCents} />
+            <p className="shrink-0 text-base font-semibold text-ink-900">
+              <Money cents={account.balanceCents} className="text-inherit" />
             </p>
           </Link>
-          <DeleteAccountButton
-            accountId={account.id}
-            accountName={account.name}
-            variant="link"
-          />
         </li>
       ))}
     </ul>
+    {accounts.length > 1 || accounts.some((a) => !a.include_in_total) ? (
+      <button
+        type="button"
+        aria-pressed={choosing}
+        onClick={() => setChoosing((on) => !on)}
+        className="min-h-11 w-full touch-manipulation border-t border-ink-900/5 px-4 text-left text-sm font-semibold text-moss-600"
+      >
+        {choosing ? "Done" : "Choose which accounts count toward the total"}
+      </button>
+    ) : null}
+    </>
   );
 }

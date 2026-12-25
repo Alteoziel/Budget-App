@@ -1,6 +1,7 @@
 import { cache } from "react";
 import { readExcludedAccountIds } from "@/lib/account-total-filter";
 import { requireBudget } from "@/lib/budget-context";
+import { fetchAllRows } from "@/lib/supabase/batch";
 import {
   budgetMonthDateRange,
   budgetMonthFromDate,
@@ -28,6 +29,9 @@ const TXN_REGISTER_COLUMNS =
   "id,budget_id,account_id,category_id,occurred_on,payee,memo,amount_cents,cleared,ignored,external_id";
 const TXN_REGISTER_COLUMNS_LEGACY =
   "id,budget_id,account_id,category_id,occurred_on,payee,memo,amount_cents,cleared,external_id";
+
+type CategoryAmountRow = { category_id: string | null; amount_cents: number };
+type CategoryAssignedRow = { category_id: string; assigned_cents: number };
 
 function assertNoError(error: { message: string } | null, label: string) {
   if (error) {
@@ -154,11 +158,13 @@ export const getBudgetRows = cache(async (month = currentBudgetMonth()): Promise
       .select("category_id,month,assigned_cents")
       .eq("budget_id", budget.id)
       .eq("month", month),
-    supabase
-      .from("category_months")
-      .select("category_id,assigned_cents")
-      .eq("budget_id", budget.id)
-      .lt("month", month),
+    fetchAllRows<CategoryAssignedRow>((options) =>
+      supabase
+        .from("category_months")
+        .select("category_id,assigned_cents", options)
+        .eq("budget_id", budget.id)
+        .lt("month", month),
+    ),
     includeFutureAssignments
       ? supabase
           .from("category_months")
@@ -166,17 +172,21 @@ export const getBudgetRows = cache(async (month = currentBudgetMonth()): Promise
           .eq("budget_id", budget.id)
           .gt("month", month)
       : Promise.resolve({ data: [] as Array<{ assigned_cents: number }>, error: null }),
-    supabase
-      .from("transactions")
-      .select("category_id,amount_cents,occurred_on")
-      .eq("budget_id", budget.id)
-      .gte("occurred_on", range.start)
-      .lt("occurred_on", range.endExclusive),
-    supabase
-      .from("transactions")
-      .select("category_id,amount_cents")
-      .eq("budget_id", budget.id)
-      .lt("occurred_on", range.start),
+    fetchAllRows<CategoryAmountRow>((options) =>
+      supabase
+        .from("transactions")
+        .select("category_id,amount_cents,occurred_on", options)
+        .eq("budget_id", budget.id)
+        .gte("occurred_on", range.start)
+        .lt("occurred_on", range.endExclusive),
+    ),
+    fetchAllRows<CategoryAmountRow>((options) =>
+      supabase
+        .from("transactions")
+        .select("category_id,amount_cents", options)
+        .eq("budget_id", budget.id)
+        .lt("occurred_on", range.start),
+    ),
   ]);
 
   const categoriesData = categoriesLoaded.data;
@@ -342,8 +352,6 @@ export const getBudgetSnapshot = cache(async (as: string): Promise<BudgetSnapsho
       })()
     : range.endExclusive;
 
-  const totalThrough = isDay ? as : null;
-
   const { supabase, budget } = await requireBudget("viewer");
 
   const [
@@ -369,33 +377,35 @@ export const getBudgetSnapshot = cache(async (as: string): Promise<BudgetSnapsho
       .select("category_id,assigned_cents")
       .eq("budget_id", budget.id)
       .eq("month", month),
-    supabase
-      .from("category_months")
-      .select("category_id,assigned_cents")
-      .eq("budget_id", budget.id)
-      .lt("month", month),
-    supabase
-      .from("transactions")
-      .select("category_id,amount_cents")
-      .eq("budget_id", budget.id)
-      .gte("occurred_on", range.start)
-      .lt("occurred_on", activityEndExclusive),
-    supabase
-      .from("transactions")
-      .select("category_id,amount_cents")
-      .eq("budget_id", budget.id)
-      .lt("occurred_on", range.start),
-    isDay
-      ? supabase
-          .from("transactions")
-          .select("amount_cents")
-          .eq("budget_id", budget.id)
-          .lte("occurred_on", totalThrough as string)
-      : supabase
-          .from("transactions")
-          .select("amount_cents")
-          .eq("budget_id", budget.id)
-          .lt("occurred_on", range.endExclusive),
+    fetchAllRows<CategoryAssignedRow>((options) =>
+      supabase
+        .from("category_months")
+        .select("category_id,assigned_cents", options)
+        .eq("budget_id", budget.id)
+        .lt("month", month),
+    ),
+    fetchAllRows<CategoryAmountRow>((options) =>
+      supabase
+        .from("transactions")
+        .select("category_id,amount_cents", options)
+        .eq("budget_id", budget.id)
+        .gte("occurred_on", range.start)
+        .lt("occurred_on", activityEndExclusive),
+    ),
+    fetchAllRows<CategoryAmountRow>((options) =>
+      supabase
+        .from("transactions")
+        .select("category_id,amount_cents", options)
+        .eq("budget_id", budget.id)
+        .lt("occurred_on", range.start),
+    ),
+    fetchAllRows<{ amount_cents: number }>((options) =>
+      supabase
+        .from("transactions")
+        .select("amount_cents", options)
+        .eq("budget_id", budget.id)
+        .lt("occurred_on", activityEndExclusive),
+    ),
     isDay
       ? supabase
           .from("transactions")
@@ -586,15 +596,24 @@ export const getAccountsWithBalances = cache(async (): Promise<
 > => {
   const { supabase, budget } = await requireBudget("viewer");
 
+  const [firstAccountsRes, txnsRes] = await Promise.all([
+    supabase
+      .from("accounts")
+      .select("id,budget_id,name,account_type,currency,include_in_total,sort_order")
+      .eq("budget_id", budget.id)
+      .order("sort_order")
+      .order("name"),
+    fetchAllRows<{ account_id: string; amount_cents: number }>((options) =>
+      supabase
+        .from("transactions")
+        .select("account_id,amount_cents", options)
+        .eq("budget_id", budget.id),
+    ),
+  ]);
   let accountsRes: {
     data: Array<Record<string, unknown>> | null;
     error: { message: string } | null;
-  } = await supabase
-    .from("accounts")
-    .select("id,budget_id,name,account_type,currency,include_in_total,sort_order")
-    .eq("budget_id", budget.id)
-    .order("sort_order")
-    .order("name");
+  } = firstAccountsRes;
 
   let usedIncludeColumn = true;
   let usedSortColumn = true;
@@ -622,11 +641,6 @@ export const getAccountsWithBalances = cache(async (): Promise<
       .eq("budget_id", budget.id)
       .order("name");
   }
-
-  const txnsRes = await supabase
-    .from("transactions")
-    .select("account_id,amount_cents")
-    .eq("budget_id", budget.id);
 
   assertNoError(accountsRes.error, "Failed to load accounts");
   assertNoError(txnsRes.error, "Failed to load account balances");
@@ -717,11 +731,13 @@ export const getAccountRegister = cache(async (accountId: string): Promise<{
         .order("occurred_on", { ascending: false })
         .order("created_at", { ascending: false })
         .limit(500),
-      supabase
-        .from("transactions")
-        .select("amount_cents")
-        .eq("budget_id", budget.id)
-        .eq("account_id", accountId),
+      fetchAllRows<{ amount_cents: number }>((options) =>
+        supabase
+          .from("transactions")
+          .select("amount_cents", options)
+          .eq("budget_id", budget.id)
+          .eq("account_id", accountId),
+      ),
       supabase
         .from("categories")
         .select("id,name,group_id")

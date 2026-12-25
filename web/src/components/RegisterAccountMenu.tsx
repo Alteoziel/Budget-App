@@ -33,47 +33,21 @@ export function RegisterAccountMenu({
   const [panel, setPanel] = useState<"add" | "balance">("add");
 
   return (
-    <div className="card-surface min-w-0 overflow-hidden rounded-2xl">
-      <div className="flex items-center justify-between gap-3 px-4 py-3">
-        <button
-          type="button"
-          aria-expanded={open}
-          aria-controls="register-account-menu"
-          onClick={() => setOpen((value) => !value)}
-          className="inline-flex items-center gap-2 rounded-xl px-2 py-2 text-ink-900 hover:bg-ink-900/5"
-        >
-          <span className="flex flex-col gap-1.5" aria-hidden>
-            <span
-              className={`block h-0.5 w-5 rounded-full bg-ink-900 transition ${
-                open ? "translate-y-2 rotate-45" : ""
-              }`}
-            />
-            <span
-              className={`block h-0.5 w-5 rounded-full bg-ink-900 transition ${
-                open ? "opacity-0" : ""
-              }`}
-            />
-            <span
-              className={`block h-0.5 w-5 rounded-full bg-ink-900 transition ${
-                open ? "-translate-y-2 -rotate-45" : ""
-              }`}
-            />
-          </span>
-          <span className="text-sm font-bold">
-            {open ? "Close menu" : "Add & balance"}
-          </span>
-        </button>
-        {!open ? (
-          <p className="text-xs font-semibold text-ink-600">
-            Add transaction or set balance
-          </p>
-        ) : null}
-      </div>
+    <div className="min-w-0">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls="register-account-menu"
+        onClick={() => setOpen((value) => !value)}
+        className="min-h-11 rounded-lg bg-moss-500 px-4 text-sm font-semibold text-sand-50"
+      >
+        {open ? "Close" : "Add or correct"}
+      </button>
 
       {open ? (
         <div
           id="register-account-menu"
-          className="min-w-0 border-t border-ink-900/5 px-4 pb-4 pt-3"
+          className="card-surface mt-3 min-w-0 rounded-2xl px-4 pb-4 pt-3"
         >
           <div className="flex min-w-0 flex-wrap gap-2">
             <button
@@ -154,8 +128,8 @@ export function RegisterAccountMenu({
                     defaultValue="outflow"
                     className={fieldClass}
                   >
-                    <option value="outflow">Outflow</option>
-                    <option value="inflow">Inflow</option>
+                    <option value="outflow">Spent</option>
+                    <option value="inflow">Received</option>
                   </select>
                 </label>
               </div>

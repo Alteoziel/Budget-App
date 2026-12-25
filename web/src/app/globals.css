@@ -32,18 +32,18 @@
   --c-moss-100: 214 233 221;
   --c-moss-50: 236 245 240;
 
-  /* Card surfaces run near-white so they separate from the page wash. */
-  --c-sand-950: 60 51 38;
-  --c-sand-900: 92 79 60;
-  --c-sand-800: 124 108 84;
-  --c-sand-700: 152 134 108;
-  --c-sand-600: 184 165 137;
-  --c-sand-500: 209 192 166;
-  --c-sand-400: 223 209 186;
-  --c-sand-300: 233 223 205;
-  --c-sand-200: 232 224 208;
-  --c-sand-100: 243 237 226;
-  --c-sand-50: 254 253 250;
+  /* Neutral surfaces: white cards on a very light page. */
+  --c-sand-950: 32 36 33;
+  --c-sand-900: 52 58 54;
+  --c-sand-800: 78 86 81;
+  --c-sand-700: 108 117 111;
+  --c-sand-600: 143 152 146;
+  --c-sand-500: 176 184 178;
+  --c-sand-400: 205 211 206;
+  --c-sand-300: 221 226 222;
+  --c-sand-200: 232 236 233;
+  --c-sand-100: 240 243 240;
+  --c-sand-50: 255 255 255;
 
   --c-coral-950: 68 27 15;
   --c-coral-900: 94 38 21;
@@ -57,20 +57,14 @@
   --c-coral-100: 247 222 211;
   --c-coral-50: 252 240 234;
 
-  --app-glow: radial-gradient(
-      1200px 600px at 10% -10%,
-      rgba(63, 122, 92, 0.26),
-      transparent 55%
-    ),
-    radial-gradient(900px 500px at 100% 0%, rgba(196, 92, 58, 0.12), transparent 50%),
-    linear-gradient(165deg, #e9e3d6 0%, #dde8de 45%, #e6ddd0 100%);
+  --app-glow: linear-gradient(#f4f5f3, #f4f5f3);
   --shadow-soft: 0 8px 24px rgba(15, 26, 23, 0.1);
-  --shadow-card: 0 1px 2px rgba(15, 26, 23, 0.06), 0 10px 24px rgba(15, 26, 23, 0.08);
-  --card-line: rgba(21, 36, 31, 0.14);
-  --page-bg: #e9e3d6;
-  --hero-bg: linear-gradient(150deg, #16261f 0%, #1d3a2c 100%);
+  --shadow-card: 0 1px 2px rgba(15, 26, 23, 0.04);
+  --card-line: rgba(21, 36, 31, 0.1);
+  --page-bg: #f4f5f3;
+  --hero-bg: #1b3328;
   --hero-line: rgba(247, 243, 235, 0.12);
-  --hero-alert-bg: linear-gradient(150deg, #96351c 0%, #b8502f 100%);
+  --hero-alert-bg: #9c3d22;
   --hero-alert-line: rgba(247, 243, 235, 0.18);
 }
 
@@ -127,20 +121,14 @@
   --c-coral-100: 104 46 27;
   --c-coral-50: 74 32 19;
 
-  --app-glow: radial-gradient(
-      1200px 600px at 10% -10%,
-      rgba(90, 154, 117, 0.16),
-      transparent 55%
-    ),
-    radial-gradient(900px 500px at 100% 0%, rgba(196, 92, 58, 0.09), transparent 50%),
-    linear-gradient(165deg, #080c0b 0%, #0b110f 45%, #0a0d0c 100%);
+  --app-glow: linear-gradient(#080c0b, #080c0b);
   --shadow-soft: 0 10px 30px rgba(0, 0, 0, 0.55);
-  --shadow-card: 0 0 0 1px rgba(0, 0, 0, 0.5), 0 12px 28px rgba(0, 0, 0, 0.5);
-  --card-line: rgba(196, 214, 205, 0.28);
+  --shadow-card: none;
+  --card-line: rgba(196, 214, 205, 0.16);
   --page-bg: #080c0b;
-  --hero-bg: linear-gradient(150deg, #163024 0%, #1d4331 100%);
+  --hero-bg: #1a3a2b;
   --hero-line: rgba(160, 205, 178, 0.45);
-  --hero-alert-bg: linear-gradient(150deg, #5d2314 0%, #8a3a20 100%);
+  --hero-alert-bg: #74301c;
   --hero-alert-line: rgba(231, 160, 132, 0.5);
 }
 
@@ -152,33 +140,21 @@
 @media (prefers-color-scheme: dark) {
   :root:not(.light) {
     color-scheme: dark;
-    --app-glow: radial-gradient(
-        1200px 600px at 10% -10%,
-        rgba(90, 154, 117, 0.16),
-        transparent 55%
-      ),
-      radial-gradient(900px 500px at 100% 0%, rgba(196, 92, 58, 0.09), transparent 50%),
-      linear-gradient(165deg, #080c0b 0%, #0b110f 45%, #0a0d0c 100%);
+    --app-glow: linear-gradient(#080c0b, #080c0b);
     --page-bg: #080c0b;
     --shadow-soft: 0 10px 30px rgba(0, 0, 0, 0.55);
-    --shadow-card: 0 0 0 1px rgba(0, 0, 0, 0.5), 0 12px 28px rgba(0, 0, 0, 0.5);
-    --card-line: rgba(196, 214, 205, 0.28);
+    --shadow-card: none;
+    --card-line: rgba(196, 214, 205, 0.16);
   }
 }
 
 .light {
   color-scheme: light;
-  --app-glow: radial-gradient(
-      1200px 600px at 10% -10%,
-      rgba(63, 122, 92, 0.26),
-      transparent 55%
-    ),
-    radial-gradient(900px 500px at 100% 0%, rgba(196, 92, 58, 0.12), transparent 50%),
-    linear-gradient(165deg, #e9e3d6 0%, #dde8de 45%, #e6ddd0 100%);
-  --page-bg: #e9e3d6;
+  --app-glow: linear-gradient(#f4f5f3, #f4f5f3);
+  --page-bg: #f4f5f3;
   --shadow-soft: 0 8px 24px rgba(15, 26, 23, 0.1);
-  --shadow-card: 0 1px 2px rgba(15, 26, 23, 0.06), 0 10px 24px rgba(15, 26, 23, 0.08);
-  --card-line: rgba(21, 36, 31, 0.14);
+  --shadow-card: 0 1px 2px rgba(15, 26, 23, 0.04);
+  --card-line: rgba(21, 36, 31, 0.1);
 }
 
 html,
@@ -195,6 +171,7 @@ html {
 }
 
 body {
+  font-variant-numeric: tabular-nums;
   color: rgb(var(--c-ink-900));
   background: var(--page-bg);
 }
@@ -323,5 +300,14 @@ input[type="date"]::-webkit-calendar-picker-indicator {
   /* Reserved for rare screens that still need extra bottom clearance. */
   .safe-pb {
     padding-bottom: 2rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
   }
 }

@@ -6,6 +6,6 @@ assert.equal(resolveIsDark("light", true), false);
 assert.equal(resolveIsDark("system", true), true);
 assert.equal(resolveIsDark("system", false), false);
 assert.equal(THEME_PAGE_BG.dark, "#080c0b");
-assert.equal(THEME_PAGE_BG.light, "#e9e3d6");
+assert.equal(THEME_PAGE_BG.light, "#f4f5f3");
 
 console.log("theme-chrome.test.ts: ok");

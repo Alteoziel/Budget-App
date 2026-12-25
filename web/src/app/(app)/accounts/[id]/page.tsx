@@ -25,12 +25,11 @@ export default async function AccountRegisterPage({
   const today = new Date().toISOString().slice(0, 10);
 
   return (
-    <AppShell title={account.name} subtitle="Account register">
-      <div className="mb-4">
-        <Link href="/accounts" className="text-sm font-semibold text-moss-500">
+    <AppShell title={account.name} subtitle={
+        <Link href="/accounts" className="inline-flex min-h-9 items-center text-sm font-semibold text-moss-600">
           ← All accounts
         </Link>
-      </div>
+      }>
       <FlashError message={query.error} />
       <FlashError message={query.notice} tone="success" />
 
@@ -44,7 +43,7 @@ export default async function AccountRegisterPage({
         />
 
         <section className="hero-panel animate-rise rounded-2xl px-4 py-4">
-          <p className="text-[11px] font-bold uppercase tracking-[0.16em] opacity-80">
+          <p className="text-sm font-semibold opacity-80">
             Balance
           </p>
           <p className="mt-1 font-display text-3xl font-bold">
@@ -66,19 +65,12 @@ export default async function AccountRegisterPage({
           />
         </section>
 
-        <section className="rounded-3xl border border-coral-400/30 bg-coral-400/10 p-4">
-          <h2 className="font-display text-lg font-bold text-ink-900">Delete account</h2>
-          <p className="mt-1 text-sm text-ink-600">
-            Removes “{account.name}” and all of its transactions from this budget.
-          </p>
-          <div className="mt-3">
-            <DeleteAccountButton
-              accountId={account.id}
-              accountName={account.name}
-              transactionCount={transactions.length}
-            />
-          </div>
-        </section>
+        <details>
+          <summary className="flex min-h-11 cursor-pointer list-none items-center text-sm font-semibold text-coral-600">
+            Delete this account
+          </summary>
+          <DeleteAccountButton accountId={account.id} accountName={account.name} />
+        </details>
       </div>
     </AppShell>
   );

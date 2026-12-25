@@ -4,9 +4,9 @@ import { useState, useTransition } from "react";
 import { submitFeedbackAction } from "@/lib/actions";
 
 const KINDS = [
-  { value: "feedback", label: "General feedback" },
-  { value: "request", label: "Feature request" },
-  { value: "bug", label: "Bug report" },
+  { value: "feedback", label: "An idea or comment" },
+  { value: "request", label: "Something to add" },
+  { value: "bug", label: "Something is broken" },
 ] as const;
 
 export function FeedbackSettings() {
@@ -35,7 +35,7 @@ export function FeedbackSettings() {
       }}
     >
       <label className="block text-sm font-semibold text-ink-700">
-        Type
+        About
         <select
           name="kind"
           defaultValue="feedback"
@@ -65,7 +65,7 @@ export function FeedbackSettings() {
       <button
         type="submit"
         disabled={pending}
-        className="min-h-11 touch-manipulation rounded-xl bg-moss-500 px-4 py-2 text-sm font-bold text-sand-50 disabled:opacity-60"
+        className="min-h-11 touch-manipulation rounded-lg bg-moss-500 px-4 text-sm font-semibold text-sand-50 disabled:opacity-60"
       >
         {pending ? "Sending…" : "Send feedback"}
       </button>

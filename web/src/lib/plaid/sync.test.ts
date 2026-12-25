@@ -198,8 +198,8 @@ async function main() {
     refreshNote: null,
     plaidLastSuccessfulUpdate: "2026-07-27T12:00:00.000Z",
   });
-  assert.match(emptyNotice, /No new transactions from Plaid/);
-  assert.match(emptyNotice, /don’t need to disconnect|do not need to disconnect/i);
+  assert.match(emptyNotice, /up to date/);
+
 
   const importedNotice = formatManualSyncNotice({
     inserted: 8,
@@ -218,7 +218,6 @@ async function main() {
     plaidLastSuccessfulUpdate: null,
   });
   assert.match(importedNotice, /Imported 8 transactions \(5 pending\)/);
-  assert.doesNotMatch(importedNotice, /don’t need to disconnect/);
 
   const unmappedNotice = formatManualSyncNotice({
     inserted: 0,

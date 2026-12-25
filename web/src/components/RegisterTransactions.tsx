@@ -10,10 +10,31 @@ import {
   setTransactionIgnoredAction,
   updateTransactionAction,
 } from "@/lib/actions";
-import { isIgnoredTxn } from "@/lib/transactions-ignored";
+import { formatCents } from "@/lib/money";
 import type { Transaction } from "@/lib/types";
 
 type CategoryOption = { id: string; name: string; groupName: string };
+
+const toolButtonClass =
+  "min-h-11 shrink-0 touch-manipulation rounded-lg px-3 text-sm font-semibold text-moss-600 hover:bg-ink-900/5";
+
+/** "Today", "Yesterday", "Mon, Dec 21", or "Dec 21, 2025" for older years. */
+function dayHeading(iso: string): string {
+  const now = new Date();
+  const local = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  if (iso === local(now)) return "Today";
+  if (iso === local(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1))) {
+    return "Yesterday";
+  }
+  const [y, m, d] = iso.split("-").map(Number);
+  const sameYear = y === now.getFullYear();
+  return new Date(y!, m! - 1, d).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    ...(sameYear ? { weekday: "short" } : { year: "numeric" }),
+  });
+}
 
 export function RegisterTransactions({
   accountId,
@@ -36,6 +57,7 @@ export function RegisterTransactions({
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [editingId, setEditingId] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [selecting, setSelecting] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState(initialCategoryFilter);
@@ -68,6 +90,16 @@ export function RegisterTransactions({
       categoryId ? (map.get(categoryId) ?? "Category") : "Uncategorized";
   }, [categories]);
 
+  const categoryName = useMemo(() => {
+    const map = new Map(categories.map((c) => [c.id, c.name]));
+    return (categoryId: string | null, amountCents: number) =>
+      categoryId
+        ? (map.get(categoryId) ?? "Category")
+        : amountCents > 0
+          ? "Ready to assign"
+          : "Needs a category";
+  }, [categories]);
+
   const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase();
     return transactions.filter((txn) => {
@@ -77,7 +109,7 @@ export function RegisterTransactions({
         if (!haystack.includes(needle)) return false;
       }
       if (categoryFilter === "uncategorized") {
-        if (txn.category_id) return false;
+        if (txn.category_id || txn.amount_cents > 0) return false;
       } else if (categoryFilter !== "all" && txn.category_id !== categoryFilter) {
         return false;
       }
@@ -109,6 +141,13 @@ export function RegisterTransactions({
     flowFilter !== "all" ||
     Boolean(fromDate) ||
     Boolean(toDate);
+
+  const filterCount = [
+    categoryFilter !== "all",
+    accountFilter !== "all",
+    flowFilter !== "all",
+    Boolean(fromDate || toDate),
+  ].filter(Boolean).length;
 
   const filteredTotalCents = filtered.reduce((sum, txn) => sum + txn.amount_cents, 0);
 
@@ -152,36 +191,44 @@ export function RegisterTransactions({
   return (
     <div>
       <div className="border-b border-ink-900/5 px-4 py-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1">
+          <input
+            type="search"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search"
+            aria-label="Search transactions"
+            className="min-h-11 min-w-0 flex-1 rounded-lg border border-ink-900/10 bg-white px-3 text-base outline-none ring-moss-400 focus:ring-2"
+          />
           <button
             type="button"
             onClick={() => setFiltersOpen((open) => !open)}
             aria-expanded={filtersOpen}
-            className="min-h-11 rounded-xl bg-sand-100 px-3 py-2 text-sm font-bold text-ink-800"
+            className={toolButtonClass}
           >
-            {filtersOpen ? "Hide filters" : "Filters"}
-            {filtersActive ? " · on" : ""}
+            Filter{filterCount > 0 ? ` · ${filterCount}` : ""}
           </button>
-          <p className="text-xs font-semibold text-ink-600">
-            {filtersActive
-              ? `${filtered.length} of ${transactions.length} · net `
-              : `${transactions.length} transactions · net `}
-            <Money cents={filteredTotalCents} />
-          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setSelecting((on) => !on);
+              setSelected(new Set());
+              setEditingId(null);
+            }}
+            aria-pressed={selecting}
+            className={toolButtonClass}
+          >
+            {selecting ? "Done" : "Select"}
+          </button>
         </div>
+        {filtersActive ? (
+          <p className="mt-2 text-[13px] text-ink-500">
+            {filtered.length} found, <Money cents={filteredTotalCents} /> in total
+          </p>
+        ) : null}
 
         {filtersOpen ? (
           <div className="mt-3 space-y-3">
-            <label className="block text-xs font-semibold text-ink-600">
-              Search payee, memo, category{showAccountName ? ", or account" : ""}
-              <input
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Coffee"
-                className="mt-1 min-h-11 w-full rounded-xl border border-ink-900/10 bg-white px-3 py-2 text-sm outline-none ring-moss-400 focus:ring-2"
-              />
-            </label>
-
             <div className="grid gap-3 sm:grid-cols-2">
               {showAccountName ? (
                 <label className="block text-xs font-semibold text-ink-600">
@@ -189,7 +236,7 @@ export function RegisterTransactions({
                   <select
                     value={accountFilter}
                     onChange={(event) => setAccountFilter(event.target.value)}
-                    className="mt-1 min-h-11 w-full rounded-xl border border-ink-900/10 bg-white px-3 py-2 text-sm outline-none ring-moss-400 focus:ring-2"
+                    className="mt-1 min-h-11 w-full rounded-xl border border-ink-900/10 bg-white px-3 py-2 text-base outline-none ring-moss-400 focus:ring-2"
                   >
                     <option value="all">All accounts</option>
                     {accounts.map((account) => (
@@ -206,10 +253,10 @@ export function RegisterTransactions({
                 <select
                   value={categoryFilter}
                   onChange={(event) => setCategoryFilter(event.target.value)}
-                  className="mt-1 min-h-11 w-full rounded-xl border border-ink-900/10 bg-white px-3 py-2 text-sm outline-none ring-moss-400 focus:ring-2"
+                  className="mt-1 min-h-11 w-full rounded-xl border border-ink-900/10 bg-white px-3 py-2 text-base outline-none ring-moss-400 focus:ring-2"
                 >
                   <option value="all">All categories</option>
-                  <option value="uncategorized">Uncategorized</option>
+                  <option value="uncategorized">Needs a category</option>
                   {categories.map((category) => (
                     <option key={category.id} value={category.id}>
                       {category.groupName}: {category.name}
@@ -225,7 +272,7 @@ export function RegisterTransactions({
                   onChange={(event) =>
                     setFlowFilter(event.target.value as "all" | "income" | "spending")
                   }
-                  className="mt-1 min-h-11 w-full rounded-xl border border-ink-900/10 bg-white px-3 py-2 text-sm outline-none ring-moss-400 focus:ring-2"
+                  className="mt-1 min-h-11 w-full rounded-xl border border-ink-900/10 bg-white px-3 py-2 text-base outline-none ring-moss-400 focus:ring-2"
                 >
                   <option value="all">Income & spending</option>
                   <option value="income">Income only</option>
@@ -239,7 +286,7 @@ export function RegisterTransactions({
                   type="date"
                   value={fromDate}
                   onChange={(event) => setFromDate(event.target.value)}
-                  className="mt-1 min-h-11 w-full rounded-xl border border-ink-900/10 bg-white px-3 py-2 text-sm outline-none ring-moss-400 focus:ring-2"
+                  className="mt-1 min-h-11 w-full rounded-xl border border-ink-900/10 bg-white px-3 py-2 text-base outline-none ring-moss-400 focus:ring-2"
                 />
               </label>
 
@@ -249,7 +296,7 @@ export function RegisterTransactions({
                   type="date"
                   value={toDate}
                   onChange={(event) => setToDate(event.target.value)}
-                  className="mt-1 min-h-11 w-full rounded-xl border border-ink-900/10 bg-white px-3 py-2 text-sm outline-none ring-moss-400 focus:ring-2"
+                  className="mt-1 min-h-11 w-full rounded-xl border border-ink-900/10 bg-white px-3 py-2 text-base outline-none ring-moss-400 focus:ring-2"
                 />
               </label>
             </div>
@@ -267,121 +314,123 @@ export function RegisterTransactions({
         ) : null}
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink-900/5 px-4 py-3">
-        <label className="flex items-center gap-2 text-sm font-semibold text-ink-700">
-          <input
-            type="checkbox"
-            checked={allSelected}
-            onChange={toggleAll}
-            className="size-4 rounded border-ink-900/20"
-          />
-          Select all ({filtered.length})
-        </label>
-        <div className="flex flex-wrap items-center gap-2">
-          <form
-            action={async (formData) => {
-              setPending(true);
-              try {
-                await batchSetTransactionIgnoredAction(formData);
-              } finally {
-                setPending(false);
-                setSelected(new Set());
-                setEditingId(null);
-              }
-            }}
-          >
-            {accountId ? (
-              <input type="hidden" name="account_id" value={accountId} />
-            ) : null}
-            {returnTo ? (
-              <input type="hidden" name="return_to" value={returnTo} />
-            ) : null}
-            <input type="hidden" name="ignored" value="1" />
-            {[...selected].map((id) => (
-              <input key={id} type="hidden" name="transaction_ids" value={id} />
-            ))}
-            <button
-              type="submit"
-              disabled={selectedCount === 0 || pending}
-              className="rounded-xl border border-ink-900/15 bg-sand-50 px-3 py-2 text-sm font-bold text-ink-700 disabled:cursor-not-allowed disabled:opacity-40"
+      {selecting ? (
+        <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b border-ink-900/5 bg-sand-50 px-4 py-2">
+          <label className="flex min-h-11 items-center gap-2 text-sm font-semibold text-ink-700">
+            <input
+              type="checkbox"
+              checked={allSelected}
+              onChange={toggleAll}
+              className="size-4 rounded border-ink-900/20"
+            />
+            {selectedCount > 0 ? `${selectedCount} selected` : "Select all"}
+          </label>
+          <div className="flex items-center gap-1">
+            <form
+              action={async (formData) => {
+                setPending(true);
+                try {
+                  await batchSetTransactionIgnoredAction(formData);
+                } finally {
+                  setPending(false);
+                  setSelected(new Set());
+                  setEditingId(null);
+                }
+              }}
             >
-              {pending
-                ? "Updating…"
-                : `Ignore in insights (${selectedCount})`}
-            </button>
-          </form>
-          <form
-            action={async (formData) => {
-              setPending(true);
-              try {
-                await batchSetTransactionIgnoredAction(formData);
-              } finally {
-                setPending(false);
-                setSelected(new Set());
-                setEditingId(null);
-              }
-            }}
-          >
-            {accountId ? (
-              <input type="hidden" name="account_id" value={accountId} />
-            ) : null}
-            {returnTo ? (
-              <input type="hidden" name="return_to" value={returnTo} />
-            ) : null}
-            <input type="hidden" name="ignored" value="0" />
-            {[...selected].map((id) => (
-              <input key={id} type="hidden" name="transaction_ids" value={id} />
-            ))}
-            <button
-              type="submit"
-              disabled={selectedCount === 0 || pending}
-              className="rounded-xl border border-moss-500/30 bg-moss-500/10 px-3 py-2 text-sm font-bold text-moss-800 disabled:cursor-not-allowed disabled:opacity-40 dark:text-moss-200"
+              {accountId ? (
+                <input type="hidden" name="account_id" value={accountId} />
+              ) : null}
+              {returnTo ? (
+                <input type="hidden" name="return_to" value={returnTo} />
+              ) : null}
+              <input type="hidden" name="ignored" value="1" />
+              {[...selected].map((id) => (
+                <input key={id} type="hidden" name="transaction_ids" value={id} />
+              ))}
+              <button
+                type="submit"
+                disabled={selectedCount === 0 || pending}
+                className="min-h-11 rounded-lg px-2 text-sm font-semibold text-moss-600 disabled:opacity-40"
+              >
+                {pending
+                  ? "Updating…"
+                  : "Hide from insights"}
+              </button>
+            </form>
+            <form
+              action={async (formData) => {
+                setPending(true);
+                try {
+                  await batchSetTransactionIgnoredAction(formData);
+                } finally {
+                  setPending(false);
+                  setSelected(new Set());
+                  setEditingId(null);
+                }
+              }}
             >
-              {pending
-                ? "Updating…"
-                : `Include in insights (${selectedCount})`}
-            </button>
-          </form>
-          <form
-            action={async (formData) => {
-              setPending(true);
-              try {
-                await batchDeleteTransactionsAction(formData);
-              } finally {
-                setPending(false);
-                setSelected(new Set());
-                setEditingId(null);
-              }
-            }}
-            onSubmit={(event) => {
-              if (
-                !confirm(
-                  `Delete ${selectedCount} selected transaction${selectedCount === 1 ? "" : "s"}? You can undo this from Settings → People & access for 7 days.`,
-                )
-              ) {
-                event.preventDefault();
-              }
-            }}
-          >
-            {accountId ? (
-              <input type="hidden" name="account_id" value={accountId} />
-            ) : null}
-            {returnTo ? (
-              <input type="hidden" name="return_to" value={returnTo} />
-            ) : null}
-            {[...selected].map((id) => (
-              <input key={id} type="hidden" name="transaction_ids" value={id} />
-            ))}
-            <button
-              type="submit"
-              disabled={selectedCount === 0 || pending}
-              className="rounded-xl bg-coral-500 px-3 py-2 text-sm font-bold text-sand-50 disabled:cursor-not-allowed disabled:opacity-40"
+              {accountId ? (
+                <input type="hidden" name="account_id" value={accountId} />
+              ) : null}
+              {returnTo ? (
+                <input type="hidden" name="return_to" value={returnTo} />
+              ) : null}
+              <input type="hidden" name="ignored" value="0" />
+              {[...selected].map((id) => (
+                <input key={id} type="hidden" name="transaction_ids" value={id} />
+              ))}
+              <button
+                type="submit"
+                disabled={selectedCount === 0 || pending}
+                className="min-h-11 rounded-lg px-2 text-sm font-semibold text-moss-600 disabled:opacity-40"
+              >
+                {pending
+                  ? "Updating…"
+                  : "Show"}
+              </button>
+            </form>
+            <form
+              action={async (formData) => {
+                setPending(true);
+                try {
+                  await batchDeleteTransactionsAction(formData);
+                } finally {
+                  setPending(false);
+                  setSelected(new Set());
+                  setEditingId(null);
+                }
+              }}
+              onSubmit={(event) => {
+                if (
+                  !confirm(
+                    `Delete ${selectedCount} selected transaction${selectedCount === 1 ? "" : "s"}? You can undo this from Settings → People for 7 days.`,
+                  )
+                ) {
+                  event.preventDefault();
+                }
+              }}
             >
-              {pending ? "Deleting…" : `Delete selected (${selectedCount})`}
-            </button>
-          </form>
+              {accountId ? (
+                <input type="hidden" name="account_id" value={accountId} />
+              ) : null}
+              {returnTo ? (
+                <input type="hidden" name="return_to" value={returnTo} />
+              ) : null}
+              {[...selected].map((id) => (
+                <input key={id} type="hidden" name="transaction_ids" value={id} />
+              ))}
+              <button
+                type="submit"
+                disabled={selectedCount === 0 || pending}
+                className="min-h-11 rounded-lg px-2 text-sm font-semibold text-coral-600 disabled:opacity-40"
+              >
+                {pending ? "Deleting…" : "Delete"}
+              </button>
+            </form>
+          </div>
         </div>
-      </div>
+      ) : null}
 
       {filtered.length === 0 ? (
         <p className="px-4 py-8 text-center text-sm text-ink-600">
@@ -390,25 +439,38 @@ export function RegisterTransactions({
       ) : null}
 
       <ul className="divide-y divide-ink-900/5">
-        {filtered.map((txn) => {
+        {filtered.map((txn, index) => {
           const isEditing = editingId === txn.id;
+          const startsDay = txn.occurred_on !== filtered[index - 1]?.occurred_on;
           const direction = txn.amount_cents >= 0 ? "inflow" : "outflow";
           const amountAbs = (Math.abs(txn.amount_cents) / 100).toFixed(2);
           const rowAccountId = txn.account_id;
-          const ignored = isIgnoredTxn(txn);
+          const ignored = txn.ignored === true;
 
           return (
-            <li key={txn.id} className="px-4 py-3">
-              <div className="flex items-start gap-3">
+            <li key={txn.id}>
+              {startsDay ? (
+                // The viewer's clock decides what "Today" is, not the server's.
+                <h3
+                  suppressHydrationWarning
+                  className="bg-sand-100 px-4 py-1.5 text-[13px] font-semibold text-ink-500"
+                >
+                  {dayHeading(txn.occurred_on)}
+                </h3>
+              ) : null}
+              <div className="flex items-start gap-3 px-4">
+                {selecting ? (
                 <input
                   type="checkbox"
                   checked={selected.has(txn.id)}
                   onChange={() => toggleOne(txn.id)}
-                  className="mt-1 size-4 rounded border-ink-900/20"
+                  className="mt-5 size-5 rounded border-ink-900/20"
                   aria-label={`Select ${txn.payee || "transaction"}`}
                 />
+                ) : null}
                 <div className="min-w-0 flex-1">
                   {isEditing ? (
+                    <div className="space-y-3 py-3">
                     <form
                       action={updateTransactionAction}
                       className="space-y-3"
@@ -424,7 +486,7 @@ export function RegisterTransactions({
                         <select
                           name="account_id"
                           defaultValue={rowAccountId}
-                          className="mt-1 w-full rounded-xl border border-ink-900/10 bg-white px-3 py-2 text-sm outline-none ring-moss-400 focus:ring-2"
+                          className="mt-1 w-full rounded-xl border border-ink-900/10 bg-white px-3 py-2 text-base outline-none ring-moss-400 focus:ring-2"
                         >
                           {accounts.map((account) => (
                             <option key={account.id} value={account.id}>
@@ -440,7 +502,7 @@ export function RegisterTransactions({
                           type="date"
                           name="occurred_on"
                           defaultValue={txn.occurred_on}
-                          className="mt-1 w-full rounded-xl border border-ink-900/10 bg-white px-3 py-2 text-sm outline-none ring-moss-400 focus:ring-2"
+                          className="mt-1 w-full rounded-xl border border-ink-900/10 bg-white px-3 py-2 text-base outline-none ring-moss-400 focus:ring-2"
                         />
                       </label>
                       <label className="block text-xs font-semibold text-ink-600">
@@ -448,7 +510,7 @@ export function RegisterTransactions({
                         <input
                           name="payee"
                           defaultValue={txn.payee}
-                          className="mt-1 w-full rounded-xl border border-ink-900/10 bg-white px-3 py-2 text-sm outline-none ring-moss-400 focus:ring-2"
+                          className="mt-1 w-full rounded-xl border border-ink-900/10 bg-white px-3 py-2 text-base outline-none ring-moss-400 focus:ring-2"
                         />
                       </label>
                       <label className="block text-xs font-semibold text-ink-600">
@@ -456,7 +518,7 @@ export function RegisterTransactions({
                         <select
                           name="category_id"
                           defaultValue={txn.category_id ?? ""}
-                          className="mt-1 w-full rounded-xl border border-ink-900/10 bg-white px-3 py-2 text-sm outline-none ring-moss-400 focus:ring-2"
+                          className="mt-1 w-full rounded-xl border border-ink-900/10 bg-white px-3 py-2 text-base outline-none ring-moss-400 focus:ring-2"
                         >
                           <option value="">Uncategorized</option>
                           {categories.map((category) => (
@@ -474,27 +536,27 @@ export function RegisterTransactions({
                             name="amount"
                             inputMode="decimal"
                             defaultValue={amountAbs}
-                            className="mt-1 w-full rounded-xl border border-ink-900/10 bg-white px-3 py-2 text-sm outline-none ring-moss-400 focus:ring-2"
+                            className="mt-1 w-full rounded-xl border border-ink-900/10 bg-white px-3 py-2 text-base outline-none ring-moss-400 focus:ring-2"
                           />
                         </label>
                         <label className="block text-xs font-semibold text-ink-600">
-                          Direction
+                          Type
                           <select
                             name="direction"
                             defaultValue={direction}
-                            className="mt-1 w-full rounded-xl border border-ink-900/10 bg-white px-3 py-2 text-sm outline-none ring-moss-400 focus:ring-2"
+                            className="mt-1 w-full rounded-xl border border-ink-900/10 bg-white px-3 py-2 text-base outline-none ring-moss-400 focus:ring-2"
                           >
-                            <option value="outflow">Outflow</option>
-                            <option value="inflow">Inflow</option>
+                            <option value="outflow">Spent</option>
+                            <option value="inflow">Received</option>
                           </select>
                         </label>
                       </div>
                       <label className="block text-xs font-semibold text-ink-600">
-                        Memo
+                        Note
                         <input
                           name="memo"
                           defaultValue={txn.memo}
-                          className="mt-1 w-full rounded-xl border border-ink-900/10 bg-white px-3 py-2 text-sm outline-none ring-moss-400 focus:ring-2"
+                          className="mt-1 w-full rounded-xl border border-ink-900/10 bg-white px-3 py-2 text-base outline-none ring-moss-400 focus:ring-2"
                         />
                       </label>
                       <div className="flex flex-wrap gap-2">
@@ -513,45 +575,7 @@ export function RegisterTransactions({
                         </button>
                       </div>
                     </form>
-                  ) : (
-                    <>
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          <p className="font-semibold text-ink-900">
-                            {txn.payee || "Untitled"}
-                            {!txn.cleared ? (
-                              <span className="ml-2 align-middle text-[10px] font-bold uppercase tracking-wide text-ink-500">
-                                Pending
-                              </span>
-                            ) : null}
-                            {ignored ? (
-                              <span className="ml-2 align-middle text-[10px] font-bold uppercase tracking-wide text-ink-500">
-                                Ignored in insights
-                              </span>
-                            ) : null}
-                          </p>
-                          <p className="text-xs text-ink-600">
-                            {txn.occurred_on}
-                            {showAccountName
-                              ? ` · ${accountName(txn.account_id)}`
-                              : ""}
-                            {" · "}
-                            {categoryLabel(txn.category_id)}
-                            {txn.memo ? ` · ${txn.memo}` : ""}
-                          </p>
-                        </div>
-                        <p className="shrink-0 font-bold">
-                          <Money cents={txn.amount_cents} />
-                        </p>
-                      </div>
-                      <div className="mt-2 flex flex-wrap gap-3">
-                        <button
-                          type="button"
-                          onClick={() => setEditingId(txn.id)}
-                          className="text-xs font-bold text-moss-500"
-                        >
-                          Edit
-                        </button>
+                      <div className="flex flex-wrap gap-4 border-t border-ink-900/10 pt-1">
                         <form action={setTransactionIgnoredAction}>
                           <input type="hidden" name="transaction_id" value={txn.id} />
                           <input type="hidden" name="account_id" value={rowAccountId} />
@@ -565,9 +589,9 @@ export function RegisterTransactions({
                           ) : null}
                           <button
                             type="submit"
-                            className="text-xs font-bold text-ink-600"
+                            className="min-h-11 text-sm font-semibold text-ink-600"
                           >
-                            {ignored ? "Unignore" : "Ignore"}
+                            {ignored ? "Show in insights" : "Hide from insights"}
                           </button>
                         </form>
                         <form action={deleteTransactionAction}>
@@ -578,11 +602,11 @@ export function RegisterTransactions({
                           ) : null}
                           <button
                             type="submit"
-                            className="text-xs font-bold text-coral-500"
+                            className="min-h-11 text-sm font-semibold text-coral-600"
                             onClick={(event) => {
                               if (
                                 !confirm(
-                                  "Delete this transaction? You can undo this from Settings → People & access for 7 days.",
+                                  "Delete this transaction? You can undo this from Settings → People for 7 days.",
                                 )
                               ) {
                                 event.preventDefault();
@@ -593,7 +617,38 @@ export function RegisterTransactions({
                           </button>
                         </form>
                       </div>
-                    </>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        selecting ? toggleOne(txn.id) : setEditingId(txn.id)
+                      }
+                      className="flex min-h-14 w-full touch-manipulation items-center justify-between gap-3 py-2 text-left"
+                    >
+                      <span className="min-w-0">
+                        <span className="block truncate text-base font-semibold text-ink-900">
+                          {txn.payee || "Untitled"}
+                        </span>
+                        <span className="block truncate text-[13px] text-ink-500">
+                          <span className={txn.category_id || txn.amount_cents > 0 ? "" : "font-semibold text-coral-600"}>
+                            {categoryName(txn.category_id, txn.amount_cents)}
+                          </span>
+                          {showAccountName ? ` · ${accountName(txn.account_id)}` : ""}
+                          {!txn.cleared ? " · Pending" : ""}
+                          {ignored ? " · Hidden from insights" : ""}
+                          {txn.memo ? ` · ${txn.memo}` : ""}
+                        </span>
+                      </span>
+                      <span
+                        className={`shrink-0 text-base font-semibold ${
+                          txn.amount_cents > 0 ? "text-moss-600" : "text-ink-900"
+                        }`}
+                      >
+                        {txn.amount_cents > 0 ? "+" : ""}
+                        {formatCents(txn.amount_cents)}
+                      </span>
+                    </button>
                   )}
                 </div>
               </div>

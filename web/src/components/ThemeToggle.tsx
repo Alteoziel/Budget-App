@@ -10,7 +10,7 @@ import {
 export const THEME_STORAGE_KEY = "alte-theme";
 
 const OPTIONS: Array<{ value: ThemePref; label: string }> = [
-  { value: "system", label: "System" },
+  { value: "system", label: "Automatic" },
   { value: "light", label: "Light" },
   { value: "dark", label: "Dark" },
 ];
@@ -62,27 +62,20 @@ export function ThemeToggle() {
   }
 
   return (
-    <div>
-      <div className="flex flex-wrap gap-2">
-        {OPTIONS.map((option) => (
-          <button
-            key={option.value}
-            type="button"
-            onClick={() => choose(option.value)}
-            aria-pressed={pref === option.value}
-            className={`min-h-11 touch-manipulation rounded-xl px-4 py-2 text-sm font-bold ${
-              pref === option.value
-                ? "bg-ink-900 text-sand-50"
-                : "border border-ink-900/10 bg-white text-ink-700"
-            }`}
-          >
-            {option.label}
-          </button>
-        ))}
-      </div>
-      <p className="mt-2 text-xs text-ink-600">
-        Saved on this device. System follows your phone or computer setting.
-      </p>
+    <div role="group" aria-label="Appearance" className="grid grid-cols-3 gap-1 rounded-lg bg-ink-900/5 p-1">
+      {OPTIONS.map((option) => (
+        <button
+          key={option.value}
+          type="button"
+          onClick={() => choose(option.value)}
+          aria-pressed={pref === option.value}
+          className={`min-h-10 rounded-md text-sm font-semibold ${
+            pref === option.value ? "bg-sand-50 text-ink-900 shadow-sm" : "text-ink-600"
+          }`}
+        >
+          {option.label}
+        </button>
+      ))}
     </div>
   );
 }

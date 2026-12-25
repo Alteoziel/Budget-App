@@ -4,11 +4,26 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useNotifyBudgetChange } from "@/components/BudgetRealtimeProvider";
 import { syncPlaidOnOpenAction } from "@/lib/actions";
-import { PLAID_OPEN_SYNC_DEBOUNCE_MS } from "@/lib/plaid/open-sync";
+import {
+  PLAID_OPEN_SYNC_DEBOUNCE_MS,
+  PLAID_RETRY_AFTER_MS,
+} from "@/lib/plaid/open-sync";
 
 type SyncStatus = "idle" | "syncing" | "done" | "error";
 
 const CLIENT_DEBOUNCE_KEY = "alte-plaid-open-sync-at";
+/** Fired after "Sync now" so the same follow-up runs. */
+const FOLLOW_UP_EVENT = "alte:bank-follow-up";
+/** Banks usually answer a refresh request within this time. */
+const FOLLOW_UP_DELAY_MS = 15_000;
+
+/** Render once after a sync that asked the bank for newer data. */
+export function RequestBankFollowUp() {
+  useEffect(() => {
+    window.dispatchEvent(new Event(FOLLOW_UP_EVENT));
+  }, []);
+  return null;
+}
 
 function readLastClientSyncAt(budgetId: string): number {
   try {
@@ -34,9 +49,9 @@ function writeLastClientSyncAt(budgetId: string, at: number) {
 }
 
 /**
- * Auto-syncs Plaid when the app opens or returns to the foreground if there
- * hasn’t been a sync in the last hour, then refreshes RSC data so the UI
- * isn’t stuck on a stale paint.
+ * Syncs the bank when the app opens or returns to the foreground, unless a sync
+ * ran in the last hour, then looks once more after the bank has had time to
+ * deliver anything newer.
  */
 export function BankSyncOnOpen({
   budgetId,
@@ -51,6 +66,36 @@ export function BankSyncOnOpen({
   const [message, setMessage] = useState<string | null>(null);
   const inFlight = useRef(false);
   const hideTimer = useRef<number | null>(null);
+  const followUpTimer = useRef<number | null>(null);
+
+  const scheduleFollowUp = useCallback(() => {
+    if (followUpTimer.current != null) window.clearTimeout(followUpTimer.current);
+    followUpTimer.current = window.setTimeout(async () => {
+      followUpTimer.current = null;
+      try {
+        const result = await syncPlaidOnOpenAction(true);
+        if (!result.inserted) return;
+        notifyChange();
+        router.refresh();
+        setStatus("done");
+        setMessage(result.notice ?? null);
+        hideTimer.current = window.setTimeout(() => {
+          setStatus("idle");
+          setMessage(null);
+        }, 4200);
+      } catch {
+        // Silent: the bank also notifies the server on its own.
+      }
+    }, FOLLOW_UP_DELAY_MS);
+  }, [notifyChange, router]);
+
+  useEffect(() => {
+    window.addEventListener(FOLLOW_UP_EVENT, scheduleFollowUp);
+    return () => {
+      window.removeEventListener(FOLLOW_UP_EVENT, scheduleFollowUp);
+      if (followUpTimer.current != null) window.clearTimeout(followUpTimer.current);
+    };
+  }, [scheduleFollowUp]);
 
   const runSync = useCallback(
     async (reason: "mount" | "resume") => {
@@ -80,27 +125,28 @@ export function BankSyncOnOpen({
         const notice = result.notice || "Bank sync finished";
         setMessage(notice);
 
-        if (result.skipped && result.reason === "No bank connections") {
+        // "Already synced" and "no bank" are not worth interrupting anyone for.
+        if (result.skipped && !result.errors?.length) {
           setStatus("idle");
           setMessage(null);
           return;
         }
 
         if (result.errors?.length) {
+          // Try again after a few minutes instead of waiting out the hour.
+          writeLastClientSyncAt(
+            budgetId,
+            now - PLAID_OPEN_SYNC_DEBOUNCE_MS + PLAID_RETRY_AFTER_MS,
+          );
           setStatus("error");
         } else {
           setStatus("done");
         }
 
-        // Refresh after open sync so first paint can’t stay stale when
-        // Realtime lags or isn’t subscribed yet.
-        if (!result.skipped) {
-          notifyChange();
-          router.refresh();
-        } else if (result.reason === "Recent sync already in progress or finished") {
-          // Another path may have written rows; pull latest UI anyway.
-          router.refresh();
-        }
+        if (result.refreshRequested) scheduleFollowUp();
+        // The action's response already redrew this screen if anything changed;
+        // tell other open devices.
+        if (result.inserted || result.updated) notifyChange();
       } catch {
         writeLastClientSyncAt(budgetId, 0);
         setStatus("error");
@@ -114,7 +160,7 @@ export function BankSyncOnOpen({
         }, 4200);
       }
     },
-    [budgetId, enabled, notifyChange, router],
+    [budgetId, enabled, notifyChange, scheduleFollowUp],
   );
 
   useEffect(() => {

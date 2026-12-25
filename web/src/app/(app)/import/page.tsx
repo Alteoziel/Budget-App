@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 
-/** Import lives under Settings now. */
+/** Import lives with the budget settings. */
 export default function ImportPage() {
-  redirect("/settings?import=1");
+  redirect("/settings/budget");
 }

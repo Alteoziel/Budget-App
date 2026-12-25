@@ -5,16 +5,11 @@ import { useBudgetRealtime } from "@/components/BudgetRealtimeProvider";
 export function CollaboratorsBadge() {
   const { peers, live } = useBudgetRealtime();
 
-  if (!live) return null;
-
-  const count = peers.length + 1;
+  if (!live || peers.length === 0) return null;
 
   return (
-    <p
-      className="text-[11px] font-semibold text-ink-500"
-      title="Shared budget updates sync live while people are here"
-    >
-      Live · {count}
+    <p className="truncate text-xs font-semibold text-ink-500">
+      {peers.map((peer) => peer.displayName).join(", ")} here now
     </p>
   );
 }

@@ -12,14 +12,14 @@ export function AppShell({
 }) {
   return (
     <>
-      <header className="animate-rise relative z-50 mb-4 flex min-w-0 items-start justify-between gap-3">
+      <header className="relative z-50 mb-3 flex min-w-0 items-center justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="font-display text-2xl font-bold text-ink-900 sm:text-3xl">
+          <h1 className="text-2xl font-bold tracking-tight text-ink-900">
             {title}
           </h1>
           {subtitle ? <div className="mt-1">{subtitle}</div> : null}
         </div>
-        {actions ? <div className="shrink-0 pt-1">{actions}</div> : null}
+        {actions ? <div className="shrink-0">{actions}</div> : null}
       </header>
       {children}
     </>

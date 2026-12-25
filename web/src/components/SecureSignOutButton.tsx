@@ -20,7 +20,7 @@ export function SecureSignOutButton() {
           }
         });
       }}
-      className="rounded-xl bg-ink-900 px-4 py-2 text-sm font-bold text-sand-50 hover:bg-ink-800 disabled:opacity-60"
+      className="card-surface min-h-12 w-full rounded-2xl text-sm font-semibold text-coral-600 disabled:opacity-60"
     >
       {pending ? "Signing out…" : "Sign out"}
     </button>

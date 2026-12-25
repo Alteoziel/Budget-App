@@ -125,16 +125,6 @@ export type BudgetSnapshot = {
   transactions: BudgetSnapshotTxn[];
 };
 
-export type TrendFinding = {
-  id: string;
-  kind: string;
-  severity: "info" | "watch" | "alert";
-  title: string;
-  summary: string;
-  metrics: Record<string, number | string>;
-  relatedIds: string[];
-  createdAt: string;
-};
 
 export type TipCard = {
   id: string;

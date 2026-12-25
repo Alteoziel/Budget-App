@@ -40,17 +40,17 @@ export default async function TransactionsPage({
   return (
     <AppShell
       title="Transactions"
-      subtitle="All accounts, newest first"
+      actions={
+        <AddTransactionFab
+          key={query.notice || query.error || "fab"}
+          accounts={accounts}
+          categories={categories}
+          today={today}
+        />
+      }
     >
       <FlashError message={query.error} />
       <FlashError message={query.notice} tone="success" />
-
-      <AddTransactionFab
-        key={query.notice || query.error || "fab"}
-        accounts={accounts}
-        categories={categories}
-        today={today}
-      />
 
       <section className="animate-rise card-surface mt-2 overflow-hidden rounded-2xl">
         <RegisterTransactions
@@ -67,18 +67,11 @@ export default async function TransactionsPage({
             <Link
               href={loadMoreHref}
               prefetch={false}
-              className="flex min-h-11 touch-manipulation items-center justify-center rounded-xl bg-ink-900 px-4 py-2 text-sm font-bold text-sand-50"
+              className="flex min-h-11 touch-manipulation items-center justify-center rounded-lg text-sm font-semibold text-moss-600"
             >
-              Load more
+              Show older
             </Link>
-            <p className="mt-2 text-center text-xs text-ink-500">
-              Showing latest {transactions.length}
-            </p>
           </div>
-        ) : transactions.length > 0 ? (
-          <p className="border-t border-ink-900/8 px-4 py-3 text-center text-xs text-ink-500">
-            Showing latest {transactions.length}
-          </p>
         ) : null}
       </section>
     </AppShell>
