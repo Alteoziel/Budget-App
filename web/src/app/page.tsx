@@ -3,25 +3,17 @@ import Link from "next/link";
 export default function HomePage() {
   return (
     <main className="relative min-h-dvh overflow-hidden bg-app-glow px-6 py-10">
-      <div
-        aria-hidden
-        className="pointer-events-none absolute -right-16 top-24 h-56 w-56 animate-drift rounded-full bg-moss-300/40 blur-2xl"
-      />
-      <div
-        aria-hidden
-        className="pointer-events-none absolute -left-10 bottom-24 h-48 w-48 animate-drift rounded-full bg-coral-400/20 blur-2xl"
-      />
 
       <div className="relative mx-auto flex min-h-[85dvh] max-w-lg flex-col justify-between">
         <div className="animate-rise">
-          <p className="text-sm font-semibold uppercase tracking-[0.22em] text-moss-500">
+          <p className="text-sm font-semibold text-moss-600">
             Alte&apos; Budgeting
           </p>
-          <h1 className="mt-4 font-display text-5xl font-bold leading-tight text-ink-900 sm:text-6xl">
+          <h1 className="mt-4 text-4xl font-bold leading-tight tracking-tight text-ink-900 sm:text-5xl">
             Fund your kind of life.
           </h1>
           <p className="mt-4 max-w-md text-lg text-ink-700">
-            A private, phone-first budget inspired by YNAB — simple today, powerful when you need it.
+            See what you have, decide where it goes, and let your bank fill in the rest.
           </p>
         </div>
 

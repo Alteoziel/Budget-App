@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { fetchAllRows, mapWithLimit } from "@/lib/supabase/batch";
 
 export const BALANCE_ANCHOR_PREFIX = "balance-anchor:";
 
@@ -115,60 +116,83 @@ async function insertSuggestion(
   return true;
 }
 
-/** After a bank txn is inserted, look for a near-identical manual entry. */
-export async function suggestMatchForBankTransaction(
+export type BankMatchInput = {
+  id: string;
+  accountId: string;
+  amountCents: number;
+  occurredOn: string;
+};
+
+function shiftIsoDate(value: string, days: number): string {
+  return new Date(parseIsoDate(value) + days * 86_400_000).toISOString().slice(0, 10);
+}
+
+/** Pair new bank transactions with near-identical manual entries, one-to-one. */
+export function pickBankMatches(
+  banks: BankMatchInput[],
+  manuals: TxnRow[],
+  occupiedManualIds: Set<string>,
+): Array<{ bank: BankMatchInput; manual: TxnRow }> {
+  const taken = new Set(occupiedManualIds);
+  const picks: Array<{ bank: BankMatchInput; manual: TxnRow }> = [];
+  for (const bank of banks) {
+    const bankRow: TxnRow = {
+      id: bank.id,
+      account_id: bank.accountId,
+      amount_cents: bank.amountCents,
+      occurred_on: bank.occurredOn,
+      payee: null,
+      external_id: "plaid:",
+    };
+    const best = manuals
+      .filter(
+        (manual) =>
+          manual.account_id === bank.accountId &&
+          !taken.has(manual.id) &&
+          amountCompatible(manual.amount_cents, bank.amountCents) &&
+          daysBetween(manual.occurred_on, bank.occurredOn) <= MATCH_DATE_WINDOW_DAYS,
+      )
+      .sort((a, b) => scoreMatch(bankRow, a) - scoreMatch(bankRow, b))[0];
+    if (!best) continue;
+    taken.add(best.id);
+    picks.push({ bank, manual: best });
+  }
+  return picks;
+}
+
+/** After bank transactions are imported, look for near-identical manual entries. */
+export async function suggestMatchesForBankTransactions(
   supabase: SupabaseClient,
-  args: {
-    budgetId: string;
-    accountId: string;
-    bankTransactionId: string;
-    amountCents: number;
-    occurredOn: string;
-  },
-): Promise<boolean> {
-  const occupied = await pendingOccupied(supabase, args.budgetId);
-  if (occupied.banks.has(args.bankTransactionId)) return false;
+  budgetId: string,
+  banks: BankMatchInput[],
+): Promise<number> {
+  if (banks.length === 0) return 0;
+  const dates = banks.map((bank) => bank.occurredOn).sort();
+  const [occupied, manualsRes] = await Promise.all([
+    pendingOccupied(supabase, budgetId),
+    fetchAllRows<TxnRow>((options) =>
+      supabase
+        .from("transactions")
+        .select("id,account_id,amount_cents,occurred_on,payee,external_id", options)
+        .eq("budget_id", budgetId)
+        .is("external_id", null)
+        .gte("occurred_on", shiftIsoDate(dates[0]!, -MATCH_DATE_WINDOW_DAYS))
+        .lte("occurred_on", shiftIsoDate(dates.at(-1)!, MATCH_DATE_WINDOW_DAYS)),
+    ),
+  ]);
+  if (manualsRes.error) throw manualsRes.error;
 
-  const blocked = await blockedPairs(supabase, args.budgetId);
-
-  const { data: manuals, error } = await supabase
-    .from("transactions")
-    .select("id,account_id,amount_cents,occurred_on,payee,external_id")
-    .eq("budget_id", args.budgetId)
-    .eq("account_id", args.accountId)
-    .is("external_id", null)
-    .limit(200);
-  if (error) throw error;
-
-  const bank: TxnRow = {
-    id: args.bankTransactionId,
-    account_id: args.accountId,
-    amount_cents: args.amountCents,
-    occurred_on: args.occurredOn,
-    payee: null,
-    external_id: "plaid:",
-  };
-
-  const candidates = ((manuals as TxnRow[] | null) ?? [])
-    .filter((manual) => !occupied.manuals.has(manual.id))
-    .filter((manual) => !blocked.has(`${manual.id}:${bank.id}`))
-    .filter((manual) => amountCompatible(manual.amount_cents, bank.amount_cents))
-    .filter(
-      (manual) =>
-        daysBetween(manual.occurred_on, bank.occurred_on) <= MATCH_DATE_WINDOW_DAYS,
-    )
-    .sort((a, b) => scoreMatch(bank, a) - scoreMatch(bank, b));
-
-  const best = candidates[0];
-  if (!best) return false;
-
-  return insertSuggestion(supabase, {
-    budgetId: args.budgetId,
-    accountId: args.accountId,
-    manualId: best.id,
-    bankId: bank.id,
-    amountDiffCents: Math.abs(best.amount_cents - bank.amount_cents),
-  });
+  const picks = pickBankMatches(banks, manualsRes.data, occupied.manuals);
+  const saved = await mapWithLimit(picks, 6, ({ bank, manual }) =>
+    insertSuggestion(supabase, {
+      budgetId,
+      accountId: bank.accountId,
+      manualId: manual.id,
+      bankId: bank.id,
+      amountDiffCents: Math.abs(manual.amount_cents - bank.amountCents),
+    }),
+  );
+  return saved.filter(Boolean).length;
 }
 
 /** After a manual txn is created, look for a near-identical bank entry. */

@@ -28,7 +28,7 @@ module.exports = {
         coral: themed("coral"),
       },
       fontFamily: {
-        display: ["var(--font-display)", "Georgia", "serif"],
+        display: ["var(--font-sans)", "ui-sans-serif", "system-ui", "sans-serif"],
         sans: ["var(--font-sans)", "ui-sans-serif", "system-ui", "sans-serif"],
       },
       backgroundImage: {
@@ -39,23 +39,13 @@ module.exports = {
       },
       keyframes: {
         rise: {
-          "0%": { opacity: "0", transform: "translateY(12px)" },
+          "0%": { opacity: "0", transform: "translateY(4px)" },
           "100%": { opacity: "1", transform: "translateY(0)" },
-        },
-        drift: {
-          "0%, 100%": { transform: "translateY(0px)" },
-          "50%": { transform: "translateY(-6px)" },
-        },
-        shimmer: {
-          "0%": { backgroundPosition: "0% 50%" },
-          "100%": { backgroundPosition: "100% 50%" },
         },
       },
       animation: {
-        rise: "rise 0.55s ease-out both",
-        "rise-delay": "rise 0.7s ease-out 0.08s both",
-        drift: "drift 6s ease-in-out infinite",
-        shimmer: "shimmer 8s linear infinite",
+        rise: "rise 0.18s ease-out both",
+        "rise-delay": "rise 0.18s ease-out both",
       },
     },
   },

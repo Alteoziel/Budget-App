@@ -5,26 +5,35 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 
 const links = [
-  { href: "/budget", label: "Budget", prefetch: true },
-  { href: "/accounts", label: "Accounts", prefetch: true },
-  { href: "/insights", label: "Insights", prefetch: true },
-  // Heavy dynamic page — prefetch just queues a second full fetch on mobile.
-  {
-    href: "/transactions",
-    label: "Transactions",
-    prefetch: false,
-    badgeKey: "uncategorized" as const,
-  },
-  { href: "/settings", label: "Settings", prefetch: true },
+  { href: "/budget", label: "Budget", icon: "M4 7h16v12H4zM4 11h16M8 15h3" },
+  { href: "/accounts", label: "Accounts", icon: "M4 10l8-5 8 5M6 10v7M10 10v7M14 10v7M18 10v7M4 19h16" },
+  { href: "/transactions", label: "Transactions", icon: "M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01", badgeKey: "uncategorized" as const },
+  { href: "/insights", label: "Insights", icon: "M5 19V11M12 19V5M19 19v-6" },
+  { href: "/settings", label: "Settings", icon: "M4 8h9M17 8h3M4 16h3M11 16h9M15 6v4M9 14v4" },
 ] as const;
+
+function NavIcon({ path }: { path: string }) {
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 24 24"
+      className="size-5 shrink-0"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d={path} />
+    </svg>
+  );
+}
 
 function navClass(active: boolean) {
   // Hover styles only on real hover pointers — iOS sticky :hover was leaving
   // a “pressed” look when the route never committed.
-  return `touch-manipulation relative flex items-center justify-center rounded-xl px-2 py-2.5 text-xs font-bold transition sm:text-sm ${
-    active
-      ? "bg-moss-500 text-sand-50"
-      : "text-ink-700 [@media(hover:hover)]:hover:bg-sand-100 active:bg-sand-200"
+  return `touch-manipulation relative flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-lg text-[11px] font-semibold tracking-tight ${
+    active ? "text-moss-600" : "text-ink-500 active:text-ink-800"
   }`;
 }
 
@@ -32,20 +41,12 @@ function isActivePath(pathname: string, href: string) {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-function UncategorizedBadge({
-  count,
-  active,
-}: {
-  count: number;
-  active: boolean;
-}) {
+function UncategorizedBadge({ count }: { count: number }) {
   if (count <= 0) return null;
   const label = count > 99 ? "99+" : String(count);
   return (
     <span
-      className={`absolute -right-0.5 -top-0.5 inline-flex min-h-[1.1rem] min-w-[1.1rem] items-center justify-center rounded-md px-1 text-[10px] font-bold leading-none ${
-        active ? "bg-sand-50 text-moss-600" : "bg-coral-500 text-sand-50"
-      }`}
+      className="absolute left-1/2 top-0 ml-1.5 inline-flex min-h-[1.1rem] min-w-[1.1rem] items-center justify-center rounded-md px-1 text-[10px] font-bold leading-none bg-coral-500 text-sand-50"
       aria-label={`${count} uncategorized transaction${count === 1 ? "" : "s"}`}
     >
       {label}
@@ -85,6 +86,21 @@ function usePendingTab(pathname: string) {
   return { pendingHref, beginPending };
 }
 
+const WARM_TABS_DELAY_MS = 1_200;
+
+/**
+ * Load the other tabs in advance so switching is instant, but only once the
+ * screen the user opened has had the connection to itself.
+ */
+function useWarmTabs(): boolean {
+  const [warm, setWarm] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setWarm(true), WARM_TABS_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return warm;
+}
+
 /**
  * Bottom tab bar — phones / narrow viewports only.
  * Sits in normal document flow at the bottom of the app shell (not `fixed`)
@@ -97,13 +113,14 @@ export function MobileBottomNav({
 }) {
   const pathname = usePathname() || "/budget";
   const { pendingHref, beginPending } = usePendingTab(pathname);
+  const warmTabs = useWarmTabs();
 
   return (
     <nav
       className="shrink-0 border-t border-ink-900/10 bg-sand-50 lg:hidden"
       aria-label="Primary"
     >
-      <ul className="mx-auto grid max-w-lg grid-cols-5 gap-1 px-2 pb-[max(0.65rem,env(safe-area-inset-bottom))] pt-2">
+      <ul className="mx-auto grid max-w-lg grid-cols-5 gap-1 px-2 pb-[max(0.35rem,env(safe-area-inset-bottom))] pt-1.5">
         {links.map((link) => {
           const active =
             pendingHref != null
@@ -113,7 +130,7 @@ export function MobileBottomNav({
             <li key={link.href}>
               <Link
                 href={link.href}
-                prefetch={link.prefetch}
+                prefetch={warmTabs ? true : null}
                 className={navClass(active)}
                 onClick={() => beginPending(link.href)}
                 onTouchEnd={(event) => {
@@ -121,12 +138,10 @@ export function MobileBottomNav({
                   event.currentTarget.blur();
                 }}
               >
+                <NavIcon path={link.icon} />
                 {link.label}
                 {"badgeKey" in link && link.badgeKey === "uncategorized" ? (
-                  <UncategorizedBadge
-                    count={uncategorizedCount}
-                    active={active}
-                  />
+                  <UncategorizedBadge count={uncategorizedCount} />
                 ) : null}
               </Link>
             </li>
@@ -145,16 +160,15 @@ export function DesktopSideNav({
 }) {
   const pathname = usePathname() || "/budget";
   const { pendingHref, beginPending } = usePendingTab(pathname);
+  const warmTabs = useWarmTabs();
 
   return (
     <nav
       className="hidden w-56 shrink-0 flex-col border-r border-ink-900/10 bg-sand-50/60 px-3 py-6 lg:flex"
       aria-label="Primary"
     >
-      <p className="px-2 text-[11px] font-bold uppercase tracking-[0.2em] text-moss-500">
-        Navigate
-      </p>
-      <ul className="mt-3 space-y-1">
+      <p className="px-3 text-sm font-bold text-ink-900">Alte&apos; Budgeting</p>
+      <ul className="mt-5 space-y-1">
         {links.map((link) => {
           const active =
             pendingHref != null
@@ -164,23 +178,22 @@ export function DesktopSideNav({
             <li key={link.href}>
               <Link
                 href={link.href}
-                prefetch={link.prefetch}
+                prefetch={warmTabs ? true : null}
                 onClick={() => beginPending(link.href)}
-                className={`touch-manipulation relative flex min-h-11 items-center rounded-xl px-3 text-sm font-bold transition ${
+                className={`touch-manipulation relative flex min-h-11 items-center rounded-lg px-3 text-sm font-semibold ${
                   active
-                    ? "bg-moss-500 text-sand-50"
+                    ? "bg-moss-500/12 text-moss-700"
                     : "text-ink-800 [@media(hover:hover)]:hover:bg-sand-100 active:bg-sand-200"
                 }`}
               >
-                <span className="flex-1">{link.label}</span>
+                <NavIcon path={link.icon} />
+                <span className="ml-3 flex-1">{link.label}</span>
                 {"badgeKey" in link &&
                 link.badgeKey === "uncategorized" &&
                 uncategorizedCount > 0 ? (
                   <span
                     className={`ml-2 inline-flex min-h-[1.25rem] min-w-[1.25rem] items-center justify-center rounded-md px-1.5 text-[11px] font-bold ${
-                      active
-                        ? "bg-sand-50 text-moss-600"
-                        : "bg-coral-500 text-sand-50"
+                      "bg-coral-500 text-sand-50"
                     }`}
                     aria-label={`${uncategorizedCount} uncategorized`}
                   >

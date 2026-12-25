@@ -25,7 +25,7 @@ export function DeleteAccountButton({
       onSubmit={(e) => {
         if (
           !confirm(
-            `Delete account “${accountName}”?${txnNote} This cannot be undone.`,
+            `Delete account “${accountName}”?${txnNote} You can undo this from Settings → People for 7 days.`,
           )
         ) {
           e.preventDefault();

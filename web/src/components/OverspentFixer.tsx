@@ -155,7 +155,7 @@ export function OverspentFixer({
           className="flex min-h-11 w-full items-center justify-between gap-3 rounded-2xl border border-coral-400/40 bg-coral-400/15 px-4 py-3 text-left"
         >
           <span className="text-sm font-bold text-coral-600">
-            Overspent Categories
+            Overspent categories
           </span>
           <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-coral-500 text-sm font-bold text-sand-50">
             {overspentCount}
@@ -168,7 +168,7 @@ export function OverspentFixer({
           <div className="flex items-start justify-between gap-3">
             <div>
               <h2 className="font-display text-lg font-bold text-ink-900">
-                Overspent Categories
+                Overspent categories
               </h2>
               <p className="mt-1 text-sm text-ink-600">
                 {stage === "review"
@@ -245,7 +245,7 @@ export function OverspentFixer({
               }}
               className="mt-4 min-h-11 w-full rounded-2xl bg-coral-500 px-4 py-3 text-sm font-bold text-sand-50"
             >
-              Fix Now
+              Cover it
             </button>
           ) : (
             <div className="mt-4 flex flex-col gap-2 sm:flex-row">

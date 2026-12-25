@@ -24,17 +24,13 @@ const FREQUENCIES: Array<{ value: GoalFrequency; label: string }> = [
   { value: "once", label: "One time" },
 ];
 
-function frequencyLabel(frequency: GoalFrequency): string {
-  return FREQUENCIES.find((f) => f.value === frequency)?.label ?? "Monthly";
-}
-
 export function CategoryGoalButton({
   row,
-  onExpandClick,
+  showAdd,
 }: {
   row: BudgetRow;
-  /** Used when no goal is set — empty space beside “Set goal” expands the row. */
-  onExpandClick?: () => void;
+  /** Offer “Add a goal” when the category has none. */
+  showAdd: boolean;
 }) {
   const router = useRouter();
   const titleId = useId();
@@ -203,10 +199,6 @@ export function CategoryGoalButton({
                   >
                     Goal for {row.categoryName}
                   </h3>
-                  <p className="mt-1 text-xs text-ink-600">
-                    Everything here is optional. Leave the amount blank to remove
-                    the goal.
-                  </p>
                 </div>
                 <button
                   type="button"
@@ -370,59 +362,34 @@ export function CategoryGoalButton({
         <button
           type="button"
           onClick={openDialog}
-          className="mt-1.5 block w-full text-left"
+          aria-label={`Goal for ${row.categoryName}: ${progressPct.toFixed(0)}% of ${formatCents(row.goalCents!)}`}
+          className="block min-h-9 w-full pb-1 text-left"
         >
-          <span className="block rounded-xl border border-moss-500/30 bg-moss-500/10 px-2.5 py-1.5">
-            <span className="flex items-baseline justify-between gap-2">
-              <span className="min-w-0 truncate text-sm font-bold text-ink-900">
-                {row.goalName || "Goal"}
-              </span>
-              <span className="shrink-0 text-sm font-bold text-moss-600">
-                {formatCents(row.goalCents!)}
-                <span className="text-[11px] font-semibold text-ink-500">
-                  {" / "}
-                  {frequencyLabel(row.goalFrequency).toLowerCase()}
-                </span>
-              </span>
-            </span>
-            {row.goalCents! > 0 ? (
-              <>
-                <span className="mt-1.5 block h-1.5 overflow-hidden rounded-full bg-ink-900/10">
-                  <span
-                    className="block h-full rounded-full bg-moss-500"
-                    style={{ width: `${progressPct}%` }}
-                  />
-                </span>
-                <span className="mt-1 block text-[11px] font-bold text-ink-600">
-                  {progressPct.toFixed(0)}% funded
-                  {savedFundingPlan && savedFundingPlan.remainingCents > 0
-                    ? ` · need ${formatCents(savedFundingPlan.perPeriodCents)}/${frequencyPeriodLabel(row.goalFrequency)}`
-                    : ""}
-                  {row.goalDueOn ? ` · due ${formatBudgetDate(row.goalDueOn)}` : ""}
-                </span>
-              </>
-            ) : null}
+          <span className="block h-1 overflow-hidden rounded-full bg-ink-900/10">
+            <span
+              className="block h-full rounded-full bg-moss-500"
+              style={{ width: `${progressPct}%` }}
+            />
+          </span>
+          <span className="mt-1 block truncate text-[13px] text-ink-500">
+            {progressPct >= 100
+              ? `${row.goalName || "Goal"} reached`
+              : `${progressPct.toFixed(0)}% of ${formatCents(row.goalCents!)} ${row.goalName || "goal"}`}
+            {savedFundingPlan && savedFundingPlan.remainingCents > 0
+              ? ` · needs ${formatCents(savedFundingPlan.perPeriodCents)} per ${frequencyPeriodLabel(row.goalFrequency)}`
+              : ""}
+            {row.goalDueOn ? ` · by ${formatBudgetDate(row.goalDueOn)}` : ""}
           </span>
         </button>
-      ) : (
-        <div className="mt-1.5 flex items-stretch gap-1">
-          <button
-            type="button"
-            onClick={openDialog}
-            className="inline-flex min-h-9 shrink-0 items-center rounded-xl border border-dashed border-moss-500/40 px-2.5 text-sm font-bold text-moss-500"
-          >
-            Set goal
-          </button>
-          {onExpandClick ? (
-            <button
-              type="button"
-              onClick={onExpandClick}
-              aria-label={`Expand ${row.categoryName}`}
-              className="min-h-9 min-w-0 flex-1 rounded-xl outline-none ring-moss-400 focus-visible:ring-2"
-            />
-          ) : null}
-        </div>
-      )}
+      ) : showAdd ? (
+        <button
+          type="button"
+          onClick={openDialog}
+          className="min-h-11 text-sm font-semibold text-moss-600"
+        >
+          Add a goal
+        </button>
+      ) : null}
       {dialog}
     </>
   );

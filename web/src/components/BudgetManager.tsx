@@ -7,7 +7,6 @@ import {
 } from "@/components/BudgetRealtimeProvider";
 import { CategoryAssignControl } from "@/components/CategoryAssignControl";
 import { CategoryGoalButton } from "@/components/CategoryGoalButton";
-import { Money } from "@/components/Money";
 import { PendingSubmitButton } from "@/components/PendingSubmitButton";
 import {
   deleteCategoryAction,
@@ -75,11 +74,14 @@ function MoveButtons({
 
 export function BudgetManager({
   month,
+  organizing,
   groups,
   collapsedGroupIds,
   onCollapsedGroupIdsChange,
 }: {
   month: string;
+  /** Show the controls for renaming, moving and deleting. */
+  organizing: boolean;
   groups: GroupBlock[];
   collapsedGroupIds: Set<string>;
   onCollapsedGroupIdsChange: (next: Set<string>) => void;
@@ -137,21 +139,12 @@ export function BudgetManager({
     return map;
   }, [peers]);
 
-  const allRows = useMemo(() => groups.flatMap((g) => g.categories), [groups]);
-  const percentTotal = allRows
-    .filter((row) => row.assignMode !== "fixed")
-    .reduce((sum, row) => sum + (row.assignPercent || 0), 0);
-  const fixedTotal = allRows
-    .filter((row) => row.assignMode === "fixed")
-    .reduce((sum, row) => sum + (row.assignFixedCents || 0), 0);
-  const priorityCount = allRows.filter((row) => row.assignPriority > 0).length;
-
   if (groups.length === 0) {
     return (
       <div className="rounded-2xl border border-dashed border-ink-900/20 bg-sand-50 px-4 py-8 text-center">
         <p className="font-display text-xl font-bold text-ink-900">No categories yet</p>
         <p className="mt-2 text-sm text-ink-600">
-          Add a category below, or import your YNAB CSV.
+          Add your first one below, or bring your budget over from YNAB in Settings.
         </p>
       </div>
     );
@@ -166,30 +159,6 @@ export function BudgetManager({
 
   return (
     <div className="space-y-3">
-      <p className="px-1 text-xs text-ink-600">
-        Auto-assign:{" "}
-        <span
-          className={percentTotal > 100 ? "font-bold text-coral-500" : "font-bold text-ink-800"}
-        >
-          {percentTotal.toFixed(1)}%
-        </span>
-        {fixedTotal > 0 ? (
-          <>
-            {" + "}
-            <span className="font-bold text-ink-800">{formatCents(fixedTotal)}</span>
-          </>
-        ) : null}
-        {priorityCount > 0 ? (
-          <>
-            {" · "}
-            <span className="font-bold text-ink-800">
-              {priorityCount} AP
-            </span>
-          </>
-        ) : null}{" "}
-        of Ready to Assign
-      </p>
-
       {groups.map((group, groupIndex) => {
         const collapsed = collapsedGroupIds.has(group.groupId);
         const groupAvailable = group.categories.reduce(
@@ -202,7 +171,7 @@ export function BudgetManager({
             key={group.groupId}
             className="card-surface overflow-hidden rounded-2xl"
           >
-            <div className="card-header px-3 py-2.5">
+            <div className="px-4 pb-1 pt-2">
               {peerOnGroup ? (
                 <p className="mb-1 text-[11px] font-bold text-moss-600">
                   {peerOnGroup} is editing this group
@@ -253,17 +222,19 @@ export function BudgetManager({
                       ▾
                     </span>
                     <span className="min-w-0">
-                      <span className="block truncate font-display text-base font-bold uppercase tracking-wide text-ink-900">
+                      <span className="block truncate text-sm font-semibold text-ink-600">
                         {group.groupName}
                       </span>
-                      <span className="block text-[11px] font-semibold text-ink-500">
-                        {group.categories.length} categor
-                        {group.categories.length === 1 ? "y" : "ies"} ·{" "}
-                        {formatCents(groupAvailable)} available
-                      </span>
                     </span>
+                    {organizing ? null : (
+                      <span className="ml-auto shrink-0 text-sm text-ink-500">
+                        {formatCents(groupAvailable)}
+                      </span>
+                    )}
                   </button>
 
+                  {organizing ? (
+                    <>
                   <MoveButtons
                     action={reorderCategoryGroupAction}
                     idName="group_id"
@@ -296,23 +267,21 @@ export function BudgetManager({
                       Delete
                     </PendingSubmitButton>
                   </form>
+                    </>
+                  ) : null}
                 </div>
               )}
             </div>
 
             {!collapsed ? (
-              <ul className="row-divide">
+              <ul className="row-divide border-t border-ink-900/5">
                 {group.categories.map((row, categoryIndex) => {
                   const expanded = expandedCategoryId === row.categoryId;
                   const peerOnCategory = peerEditingByCategoryId.get(row.categoryId);
                   return (
                     <li
                       key={row.categoryId}
-                      className={`px-3 py-2.5 ${
-                        row.availableCents < 0
-                          ? "border-l-[3px] border-l-coral-500 bg-coral-400/10"
-                          : ""
-                      }`}
+                      className="px-4 py-2"
                     >
                       {peerOnCategory ? (
                         <p className="mb-1 text-[11px] font-bold text-moss-600">
@@ -356,71 +325,46 @@ export function BudgetManager({
                           <button
                             type="button"
                             aria-expanded={expanded}
-                            aria-label={`${expanded ? "Hide" : "Show"} assign controls for ${row.categoryName}`}
-                            onClick={() =>
+                                                        onClick={() =>
                               setExpandedCategoryId(expanded ? null : row.categoryId)
                             }
                             className="flex min-h-11 w-full items-center gap-2 rounded-xl text-left outline-none ring-moss-400 focus-visible:ring-2"
                           >
                             <span className="min-w-0 flex-1">
-                              <span className="block truncate text-[15px] font-bold text-ink-900">
+                              <span className="block truncate text-base font-semibold text-ink-900">
                                 {row.categoryName}
                               </span>
-                              <span className="mt-1 flex flex-wrap items-center gap-1.5">
-                                <span className="inline-flex items-center rounded-lg bg-sand-400/55 px-2 py-0.5 text-[11px] font-bold text-sand-950 dark:bg-sand-700/80 dark:text-sand-50">
-                                  Assigned{" "}
-                                  <span className="ml-1 tabular-nums">
-                                    {formatCents(row.assignedCents)}
-                                  </span>
-                                </span>
-                                {row.assignMode === "fixed" && row.assignFixedCents > 0 ? (
-                                  <span className="text-[11px] font-semibold text-ink-500">
-                                    auto {formatCents(row.assignFixedCents)}
-                                  </span>
-                                ) : row.assignMode !== "fixed" && row.assignPercent > 0 ? (
-                                  <span className="text-[11px] font-semibold text-ink-500">
-                                    auto {row.assignPercent.toFixed(1)}%
-                                  </span>
-                                ) : null}
-                                {row.assignPriority > 0 ? (
-                                  <span className="text-[11px] font-semibold text-ink-500">
-                                    AP {row.assignPriority}
-                                  </span>
-                                ) : null}
+                              <span className="block truncate text-[13px] text-ink-500">
+                                {formatCents(row.assignedCents)} assigned
                               </span>
                             </span>
-                            <span
-                              className={`shrink-0 rounded-lg px-2.5 py-1 text-right ${
-                                row.availableCents < 0
-                                  ? "bg-coral-500/15"
-                                  : "bg-moss-500/15"
-                              }`}
-                            >
-                              <span className="block text-[15px] font-bold leading-tight">
-                                <Money cents={row.availableCents} />
-                              </span>
+                            <span className="shrink-0 text-right">
                               <span
-                                className={`block text-[10px] font-bold uppercase tracking-wide ${
-                                  row.availableCents < 0
-                                    ? "text-coral-600"
-                                    : "text-moss-700 dark:text-moss-300"
+                                className={`block text-base font-bold ${
+                                  row.availableCents < 0 ? "text-coral-600" : "text-ink-900"
                                 }`}
                               >
-                                {row.availableCents < 0 ? "Overspent" : "Available"}
+                                {formatCents(row.availableCents)}
                               </span>
-                            </span>
-                            <span
-                              aria-hidden
-                              className={`shrink-0 text-xs text-ink-500 transition-transform ${expanded ? "rotate-180" : ""}`}
-                            >
-                              ▾
+                              <span
+                                className={`block text-[13px] ${
+                                  row.availableCents < 0
+                                    ? "font-semibold text-coral-600"
+                                    : "text-ink-500"
+                                }`}
+                              >
+                                {row.availableCents < 0 ? "overspent" : "left"}
+                              </span>
                             </span>
                           </button>
 
                           {expanded ? (
                             <>
                               <CategoryAssignControl month={month} row={row} />
-                              <div className="mt-2 flex items-center gap-2">
+                            </>
+                          ) : null}
+                          {organizing ? (
+                              <div className="flex flex-wrap items-center gap-1 pb-1">
                                 <MoveButtons
                                   action={reorderCategoryAction}
                                   idName="category_id"
@@ -450,11 +394,11 @@ export function BudgetManager({
                                     }`}
                                     title={
                                       row.excludeFromOverspendCover
-                                        ? "Allow Fix Now to pull from this category"
-                                        : "Keep Fix Now from pulling from this category"
+                                        ? "Let “Cover it” take money from this category"
+                                        : "Stop “Cover it” from taking money from this category"
                                     }
                                   >
-                                    {row.excludeFromOverspendCover ? "Unprotect" : "Protect"}
+                                    {row.excludeFromOverspendCover ? "Let others borrow" : "Don’t borrow from"}
                                   </PendingSubmitButton>
                                 </form>
                                 <form action={deleteCategoryAction}>
@@ -480,14 +424,11 @@ export function BudgetManager({
                                   </PendingSubmitButton>
                                 </form>
                               </div>
-                            </>
                           ) : null}
 
                           <CategoryGoalButton
                             row={row}
-                            onExpandClick={() =>
-                              setExpandedCategoryId(expanded ? null : row.categoryId)
-                            }
+                            showAdd={expanded}
                           />
                         </>
                       )}

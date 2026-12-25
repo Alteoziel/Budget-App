@@ -43,7 +43,7 @@ const FILTER_OPTIONS: Array<{ id: BudgetFilter; label: string; hint: string }> =
 ];
 
 const miniBtnClass =
-  "min-h-9 touch-manipulation rounded-xl border border-ink-900/10 bg-sand-50 px-2.5 py-1.5 text-xs font-bold text-ink-700 shadow-sm transition hover:border-ink-900/20 hover:bg-white dark:bg-ink-50";
+  "min-h-11 touch-manipulation rounded-lg px-3 text-sm font-semibold text-moss-600 hover:bg-ink-900/5";
 
 function rowMatchesFilters(row: BudgetRow, filters: Set<BudgetFilter>): boolean {
   if (filters.size === 0) return true;
@@ -83,9 +83,9 @@ export function BudgetLiveView({
   const [collapsedGroupIds, setCollapsedGroupIds] = useState<Set<string>>(
     () => new Set(),
   );
-  const [addCategoryOpen, setAddCategoryOpen] = useState(false);
   const [filters, setFilters] = useState<Set<BudgetFilter>>(() => new Set());
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [organizing, setOrganizing] = useState(false);
   const [filtersPos, setFiltersPos] = useState<{
     top: number;
     left: number;
@@ -188,6 +188,7 @@ export function BudgetLiveView({
   }
 
   const isFutureMonth = month > liveMonth;
+  const allCollapsed = groupIds.every((id) => collapsedGroupIds.has(id));
 
   return (
     <AppShell
@@ -201,7 +202,7 @@ export function BudgetLiveView({
       }
       actions={
         groups.length > 0 ? (
-          <div className="flex max-w-[min(100%,20rem)] flex-row flex-wrap items-center justify-end gap-1.5">
+          <div className="flex items-center">
             <div className="relative">
               <button
                 ref={filtersButtonRef}
@@ -211,11 +212,11 @@ export function BudgetLiveView({
                 onClick={toggleFilters}
                 className={`${miniBtnClass} ${
                   filters.size > 0
-                    ? "border-moss-500/40 bg-moss-500/10 text-moss-800 dark:text-moss-200"
+                    ? "bg-moss-500/10"
                     : ""
                 }`}
               >
-                Filters{filters.size > 0 ? ` · ${filters.size}` : ""}
+                Filter{filters.size > 0 ? ` · ${filters.size}` : ""}
               </button>
               {filtersOpen &&
               filtersPos &&
@@ -266,15 +267,29 @@ export function BudgetLiveView({
                           );
                         })}
                       </ul>
-                      {filters.size > 0 ? (
+                      <div className="mt-2 flex gap-2 border-t border-ink-900/10 pt-2">
                         <button
                           type="button"
-                          onClick={() => setFilters(new Set())}
-                          className="mt-2 w-full touch-manipulation rounded-xl bg-ink-900/5 px-3 py-2 text-xs font-bold text-ink-700 hover:bg-ink-900/10"
+                          onClick={() => {
+                            setCollapsedGroupIds(
+                              allCollapsed ? new Set() : new Set(groupIds),
+                            );
+                            closeFilters();
+                          }}
+                          className="min-h-11 flex-1 touch-manipulation rounded-lg px-2 text-xs font-semibold text-ink-700 hover:bg-ink-900/5"
                         >
-                          Clear filters
+                          {allCollapsed ? "Open all groups" : "Close all groups"}
                         </button>
-                      ) : null}
+                        {filters.size > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => setFilters(new Set())}
+                            className="min-h-11 flex-1 touch-manipulation rounded-lg px-2 text-xs font-semibold text-ink-700 hover:bg-ink-900/5"
+                          >
+                            Clear filters
+                          </button>
+                        ) : null}
+                      </div>
                     </div>,
                     document.body,
                   )
@@ -282,19 +297,11 @@ export function BudgetLiveView({
             </div>
             <button
               type="button"
-              onClick={() => setCollapsedGroupIds(new Set())}
+              aria-pressed={organizing}
+              onClick={() => setOrganizing((value) => !value)}
               className={miniBtnClass}
-              aria-label="Expand all groups"
             >
-              Expand all
-            </button>
-            <button
-              type="button"
-              onClick={() => setCollapsedGroupIds(new Set(groupIds))}
-              className={miniBtnClass}
-              aria-label="Collapse all groups"
-            >
-              Collapse all
+              {organizing ? "Done" : "Edit"}
             </button>
           </div>
         ) : null
@@ -308,10 +315,9 @@ export function BudgetLiveView({
         />
       ) : null}
       {isFutureMonth ? (
-        <p className="mb-3 rounded-2xl border border-moss-500/25 bg-moss-500/10 px-4 py-3 text-sm font-medium text-ink-800 dark:text-ink-100">
-          Assigning here takes money from{" "}
-          <span className="font-bold">{formatBudgetMonth(liveMonth)}</span>
-          ’s Ready to assign and puts it into this month’s categories.
+        <p className="mb-3 text-sm text-ink-600">
+          You’re planning ahead. Money you assign here comes out of{" "}
+          {formatBudgetMonth(liveMonth)}.
         </p>
       ) : null}
       <BudgetOverview
@@ -341,6 +347,7 @@ export function BudgetLiveView({
         ) : (
           <BudgetManager
             month={month}
+            organizing={organizing}
             groups={filteredGroups}
             collapsedGroupIds={collapsedGroupIds}
             onCollapsedGroupIdsChange={setCollapsedGroupIds}
@@ -348,31 +355,12 @@ export function BudgetLiveView({
         )}
       </section>
 
-      <section className="card-surface mt-4 overflow-hidden rounded-2xl">
-        <button
-          type="button"
-          aria-expanded={addCategoryOpen}
-          onClick={() => setAddCategoryOpen((value) => !value)}
-          className="flex w-full touch-manipulation items-center justify-between gap-3 px-4 py-3 text-left outline-none ring-moss-400 focus-visible:ring-2 focus-visible:ring-inset"
-        >
-          <h2 className="font-display text-base font-bold text-ink-900">
-            Add category
-          </h2>
-          <span
-            aria-hidden
-            className={`shrink-0 text-xs text-ink-500 transition-transform ${
-              addCategoryOpen ? "rotate-180" : ""
-            }`}
-          >
-            ▾
-          </span>
-        </button>
-        {addCategoryOpen ? (
-          <div className="border-t border-ink-900/8 px-4 pb-4 pt-1">
-            <AddCategoryForm groups={allGroups} />
-          </div>
-        ) : null}
-      </section>
+      {organizing || allGroups.length === 0 ? (
+        <section className="card-surface mt-4 rounded-2xl px-4 pb-4 pt-3">
+          <h2 className="text-base font-bold text-ink-900">Add a category</h2>
+          <AddCategoryForm groups={allGroups} />
+        </section>
+      ) : null}
     </AppShell>
   );
 }

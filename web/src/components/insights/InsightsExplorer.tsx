@@ -29,16 +29,16 @@ export function InsightsExplorer({ dataset }: { dataset: InsightsDataset }) {
   return (
     <>
       <CollapsibleInsight
-        title="Monthly ins and outs"
-        description="Defaults to checking. Pick accounts and months, then view spending, income, or both."
+        title="By month"
+        description="Where the money went"
         defaultOpen
       >
         <MonthSpendingBreakdown dataset={dataset} />
       </CollapsibleInsight>
 
       <CollapsibleInsight
-        title="Charts"
-        description="Filter the range, then see spending, income, and balance over time."
+        title="Over time"
+        description="Spending, income and balance"
       >
         <div className="space-y-3">
           {filtersActive ? (
@@ -59,7 +59,6 @@ export function InsightsExplorer({ dataset }: { dataset: InsightsDataset }) {
 
           <FilterGroup
             label="Time range"
-            tone="time"
             hint="How far back charts look"
           >
             {MONTH_OPTIONS.map((n) => {
@@ -70,7 +69,7 @@ export function InsightsExplorer({ dataset }: { dataset: InsightsDataset }) {
                   type="button"
                   onClick={() => setMonthsBack(n)}
                   aria-pressed={on}
-                  className={chipClass("time", on)}
+                  className={chipClass(on)}
                 >
                   {n} mo
                 </button>
@@ -81,7 +80,6 @@ export function InsightsExplorer({ dataset }: { dataset: InsightsDataset }) {
           {dataset.accounts.length ? (
             <FilterGroup
               label="Accounts"
-              tone="accounts"
               hint={
                 accountIds.length
                   ? `${accountIds.length} selected`
@@ -98,7 +96,7 @@ export function InsightsExplorer({ dataset }: { dataset: InsightsDataset }) {
                       setAccountIds((prev) => toggle(prev, account.id))
                     }
                     aria-pressed={on}
-                    className={chipClass("accounts", on)}
+                    className={chipClass(on)}
                   >
                     {account.name}
                   </button>
@@ -110,7 +108,6 @@ export function InsightsExplorer({ dataset }: { dataset: InsightsDataset }) {
           {dataset.categories.length ? (
             <FilterGroup
               label="Categories"
-              tone="categories"
               hint={
                 categoryIds.length
                   ? `${categoryIds.length} selected`
@@ -128,7 +125,7 @@ export function InsightsExplorer({ dataset }: { dataset: InsightsDataset }) {
                       setCategoryIds((prev) => toggle(prev, category.id))
                     }
                     aria-pressed={on}
-                    className={chipClass("categories", on)}
+                    className={chipClass(on)}
                   >
                     {category.name}
                   </button>
@@ -144,67 +141,30 @@ export function InsightsExplorer({ dataset }: { dataset: InsightsDataset }) {
   );
 }
 
-type FilterTone = "time" | "accounts" | "categories";
 
-const GROUP_TONES: Record<FilterTone, { shell: string; label: string }> = {
-  time: {
-    shell: "border-ink-900/15 bg-ink-900/[0.04] dark:bg-ink-900/10",
-    label: "text-ink-700",
-  },
-  accounts: {
-    shell: "border-moss-500/30 bg-moss-500/10",
-    label: "text-moss-700 dark:text-moss-300",
-  },
-  categories: {
-    shell: "border-coral-500/30 bg-coral-500/10",
-    label: "text-coral-700 dark:text-coral-300",
-  },
-};
-
-function chipClass(tone: FilterTone, on: boolean): string {
-  const base =
-    "min-h-11 touch-manipulation rounded-xl px-3 py-1.5 text-xs font-bold transition";
-  if (tone === "time") {
-    return `${base} ${
-      on
-        ? "bg-ink-900 text-sand-50"
-        : "border border-ink-900/10 bg-sand-50 text-ink-700 hover:border-ink-900/20"
-    }`;
-  }
-  if (tone === "accounts") {
-    return `${base} ${
-      on
-        ? "bg-moss-500 text-sand-50"
-        : "border border-moss-500/25 bg-sand-50 text-moss-800 hover:border-moss-500/40 dark:text-moss-200"
-    }`;
-  }
-  return `${base} ${
+function chipClass(on: boolean): string {
+  return `min-h-11 touch-manipulation rounded-lg px-3 text-sm font-semibold ${
     on
-      ? "bg-coral-500 text-sand-50"
-      : "border border-coral-500/25 bg-sand-50 text-coral-800 hover:border-coral-500/40 dark:text-coral-200"
+      ? "bg-moss-500 text-sand-50"
+      : "border border-ink-900/10 bg-sand-50 text-ink-700"
   }`;
 }
 
 function FilterGroup({
   label,
-  tone,
   hint,
   scrollable = false,
   children,
 }: {
   label: string;
-  tone: FilterTone;
   hint?: string;
   scrollable?: boolean;
   children: React.ReactNode;
 }) {
-  const tones = GROUP_TONES[tone];
   return (
-    <section className={`rounded-2xl border px-3 py-3 ${tones.shell}`}>
+    <section className="py-1">
       <div className="mb-2 flex items-baseline justify-between gap-2">
-        <h3
-          className={`text-[11px] font-bold uppercase tracking-[0.14em] ${tones.label}`}
-        >
+        <h3 className="text-sm font-semibold text-ink-700">
           {label}
         </h3>
         {hint ? (

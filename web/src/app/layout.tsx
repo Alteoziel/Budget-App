@@ -1,20 +1,16 @@
 import type { Metadata, Viewport } from "next";
 import { headers } from "next/headers";
-import { Fraunces, Nunito_Sans } from "next/font/google";
+import localFont from "next/font/local";
 import { RegisterServiceWorker } from "@/components/RegisterServiceWorker";
 import { ThemeInit } from "@/components/ThemeInit";
 import "./globals.css";
 
-const display = Fraunces({
-  subsets: ["latin"],
-  variable: "--font-display",
-  weight: ["500", "700"],
-});
-
-const sans = Nunito_Sans({
-  subsets: ["latin"],
+// Shipped with the app: one small file, and builds don't depend on Google Fonts.
+const sans = localFont({
+  src: "./public-sans-latin.woff2",
   variable: "--font-sans",
-  weight: ["400", "600", "700", "800"],
+  weight: "100 900",
+  display: "swap",
 });
 
 export const metadata: Metadata = {
@@ -42,7 +38,7 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#e9e3d6" },
+    { media: "(prefers-color-scheme: light)", color: "#f4f5f3" },
     { media: "(prefers-color-scheme: dark)", color: "#080c0b" },
   ],
   width: "device-width",
@@ -54,15 +50,15 @@ export const viewport: Viewport = {
 
 // Blocking CSS paints before JS/CSS bundles — kills white FOUC on cold start.
 const themeBootStyle = `html,body{background-color:#080c0b;color-scheme:dark}
-@media (prefers-color-scheme:light){html:not(.dark),html:not(.dark) body{background-color:#e9e3d6;color-scheme:light}}
+@media (prefers-color-scheme:light){html:not(.dark),html:not(.dark) body{background-color:#f4f5f3;color-scheme:light}}
 html.dark,html.dark body{background-color:#080c0b!important;color-scheme:dark}
-html.light,html.light body{background-color:#e9e3d6!important;color-scheme:light}`;
+html.light,html.light body{background-color:#f4f5f3!important;color-scheme:light}`;
 
 // Runs in <head>: honor saved theme even when it differs from system.
-const themeScript = `(function(){try{var p=localStorage.getItem("alte-theme");var d=p==="dark"||((!p||p==="system")&&window.matchMedia("(prefers-color-scheme: dark)").matches);var r=document.documentElement;var bg=d?"#080c0b":"#e9e3d6";r.classList.toggle("dark",d);r.classList.toggle("light",!d);r.style.colorScheme=d?"dark":"light";r.style.backgroundColor=bg;var m=document.querySelector('meta[name="theme-color"]');if(!m){m=document.createElement("meta");m.setAttribute("name","theme-color");document.head.appendChild(m);}m.setAttribute("content",bg);}catch(e){}})();`;
+const themeScript = `(function(){try{var p=localStorage.getItem("alte-theme");var d=p==="dark"||((!p||p==="system")&&window.matchMedia("(prefers-color-scheme: dark)").matches);var r=document.documentElement;var bg=d?"#080c0b":"#f4f5f3";r.classList.toggle("dark",d);r.classList.toggle("light",!d);r.style.colorScheme=d?"dark":"light";r.style.backgroundColor=bg;var m=document.querySelector('meta[name="theme-color"]');if(!m){m=document.createElement("meta");m.setAttribute("name","theme-color");document.head.appendChild(m);}m.setAttribute("content",bg);}catch(e){}})();`;
 
 // Body exists here — paint it before React hydrates / data streams.
-const bodyThemeScript = `(function(){try{var d=document.documentElement.classList.contains("dark");document.body.style.backgroundColor=d?"#080c0b":"#e9e3d6";}catch(e){}})();`;
+const bodyThemeScript = `(function(){try{var d=document.documentElement.classList.contains("dark");document.body.style.backgroundColor=d?"#080c0b":"#f4f5f3";}catch(e){}})();`;
 
 const appleSplashes: Array<{ href: string; media: string }> = [
   {
@@ -145,7 +141,7 @@ export default async function RootLayout({
         />
         <meta name="apple-mobile-web-app-title" content="Alte' Budgeting" />
       </head>
-      <body className={`${display.variable} ${sans.variable} font-sans antialiased`}>
+      <body className={`${sans.variable} font-sans antialiased`}>
         <script
           nonce={nonce}
           dangerouslySetInnerHTML={{ __html: bodyThemeScript }}

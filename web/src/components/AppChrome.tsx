@@ -7,6 +7,9 @@ import { listUserBudgets, resolveActiveBudget } from "@/lib/budget-context";
 import { plaidConfigured } from "@/lib/plaid/client";
 import { createClient } from "@/lib/supabase/server";
 
+/** When the server drew this page; see StaleScreenRefresh. */
+const requestTime = () => Date.now();
+
 /** Shared authenticated chrome — lives in the layout so tab switches reuse it. */
 export async function AppChrome({ children }: { children: React.ReactNode }) {
   const [active, budgets] = await Promise.all([
@@ -14,6 +17,7 @@ export async function AppChrome({ children }: { children: React.ReactNode }) {
     listUserBudgets(),
   ]);
 
+  const bankSyncOnOpen = Boolean(active && plaidConfigured());
   let displayName = "You";
   let uncategorizedCount = 0;
   if (active) {
@@ -34,43 +38,25 @@ export async function AppChrome({ children }: { children: React.ReactNode }) {
     uncategorizedCount = uncategorizedRes.count ?? 0;
   }
 
-  const bankSyncOnOpen = Boolean(active && plaidConfigured());
-
   return (
     <AppLiveShell
       budgetId={active?.budget.id}
       userId={active?.userId}
       displayName={displayName}
       bankSyncOnOpen={bankSyncOnOpen}
+      renderedAt={requestTime()}
     >
-      {/*
-        Full-viewport flex shell keeps the mobile tab bar in normal flow at the
-        bottom. `position: fixed` was leaving a gap under the tabs after long
-        server actions (Sync now) when the mobile visual viewport resettled.
-      */}
-      {/*
-        Solid --page-bg under the glow is applied via globals.css `.bg-app-glow`
-        so Safari doesn’t flash white when this full-viewport layer streams in.
-      */}
+      {/* Tab bar sits in normal flow: `position: fixed` left a gap under it on iOS. */}
       <div className="flex h-dvh max-h-dvh flex-col overflow-hidden bg-app-glow">
         <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1">
           <DesktopSideNav uncategorizedCount={uncategorizedCount} />
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-y-contain">
-            <header className="flex items-start justify-between gap-3 px-4 pb-2 pt-[max(1.25rem,env(safe-area-inset-top))] sm:px-6 lg:px-8">
-              <div className="min-w-0">
-                <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-moss-500 sm:text-xs">
-                  Alte&apos; Budgeting
-                </p>
-                {active ? (
-                  <div className="mt-2 max-w-xs">
-                    <BudgetSwitcher budgets={budgets} activeId={active.budget.id} />
-                  </div>
-                ) : null}
-              </div>
+            <header className="flex items-center justify-between gap-3 px-4 pb-1 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-6 lg:px-8 lg:pt-6">
               {active ? (
-                <div className="shrink-0 pt-1">
+                <>
+                  <BudgetSwitcher budgets={budgets} activeId={active.budget.id} />
                   <CollaboratorsBadge />
-                </div>
+                </>
               ) : null}
             </header>
             <main className="mx-auto w-full max-w-lg flex-1 px-4 pb-8 pt-2 sm:px-6 lg:mx-0 lg:max-w-3xl lg:px-8 lg:pb-10">

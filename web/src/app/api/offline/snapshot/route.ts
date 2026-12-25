@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import {
+  getCurrentUser,
   resolveActiveBudget,
   roleAtLeast,
 } from "@/lib/budget-context";
@@ -17,9 +18,7 @@ export const dynamic = "force-dynamic";
 /** Compact JSON snapshot used for offline browsing on the device. */
 export async function GET() {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -37,22 +36,18 @@ export async function GET() {
 
   try {
     const month = currentBudgetMonth();
-    const [{ rows, readyToAssignCents }, accounts] = await Promise.all([
-      getBudgetRows(month),
-      getAccountsWithBalances(),
-    ]);
-
-    const accountIds = accounts.map((a) => a.id);
-    const { data: txns, error } = accountIds.length
-      ? await supabase
+    const [{ rows, readyToAssignCents }, accounts, { data: txns, error }] =
+      await Promise.all([
+        getBudgetRows(month),
+        getAccountsWithBalances(),
+        supabase
           .from("transactions")
           .select("id,account_id,category_id,occurred_on,payee,memo,amount_cents")
           .eq("budget_id", active.budget.id)
-          .in("account_id", accountIds)
           .order("occurred_on", { ascending: false })
           .order("created_at", { ascending: false })
-          .limit(200)
-      : { data: [], error: null };
+          .limit(200),
+      ]);
 
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });

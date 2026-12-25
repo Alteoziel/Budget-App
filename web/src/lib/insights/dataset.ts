@@ -4,6 +4,7 @@ import {
   filterInsightsTxns,
   isIgnoredColumnMissing,
 } from "@/lib/transactions-ignored";
+import { fetchAllRows } from "@/lib/supabase/batch";
 import type { Account } from "@/lib/types";
 
 export const MAX_MONTHS_BACK = 24;
@@ -61,12 +62,14 @@ export const getInsightsDataset = cache(async (): Promise<InsightsDataset> => {
   for (let i = 0; i < MAX_MONTHS_BACK; i += 1) months.push(addMonths(startMonth, i));
 
   const [txnsRes, accountsRes, categoriesRes, groupsRes, priorRes] = await Promise.all([
-    supabase
-      .from("transactions")
-      .select("account_id,category_id,amount_cents,occurred_on,payee,ignored")
-      .eq("budget_id", budget.id)
-      .gte("occurred_on", startDate)
-      .lt("occurred_on", endExclusive),
+    fetchAllRows((options) =>
+      supabase
+        .from("transactions")
+        .select("account_id,category_id,amount_cents,occurred_on,payee,ignored", options)
+        .eq("budget_id", budget.id)
+        .gte("occurred_on", startDate)
+        .lt("occurred_on", endExclusive),
+    ),
     supabase
       .from("accounts")
       .select("id,name,account_type")
@@ -78,11 +81,13 @@ export const getInsightsDataset = cache(async (): Promise<InsightsDataset> => {
       .eq("budget_id", budget.id)
       .order("name"),
     supabase.from("category_groups").select("id,name").eq("budget_id", budget.id),
-    supabase
-      .from("transactions")
-      .select("account_id,amount_cents,ignored")
-      .eq("budget_id", budget.id)
-      .lt("occurred_on", startDate),
+    fetchAllRows((options) =>
+      supabase
+        .from("transactions")
+        .select("account_id,amount_cents,ignored", options)
+        .eq("budget_id", budget.id)
+        .lt("occurred_on", startDate),
+    ),
   ]);
 
   let txnRows = txnsRes.data as Array<{
@@ -100,12 +105,14 @@ export const getInsightsDataset = cache(async (): Promise<InsightsDataset> => {
   }> | null;
 
   if (txnsRes.error && isIgnoredColumnMissing(txnsRes.error.message)) {
-    const legacy = await supabase
-      .from("transactions")
-      .select("account_id,category_id,amount_cents,occurred_on,payee")
-      .eq("budget_id", budget.id)
-      .gte("occurred_on", startDate)
-      .lt("occurred_on", endExclusive);
+    const legacy = await fetchAllRows((options) =>
+      supabase
+        .from("transactions")
+        .select("account_id,category_id,amount_cents,occurred_on,payee", options)
+        .eq("budget_id", budget.id)
+        .gte("occurred_on", startDate)
+        .lt("occurred_on", endExclusive),
+    );
     if (legacy.error) throw new Error(legacy.error.message);
     txnRows = legacy.data as typeof txnRows;
   } else if (txnsRes.error) {
@@ -113,11 +120,13 @@ export const getInsightsDataset = cache(async (): Promise<InsightsDataset> => {
   }
 
   if (priorRes.error && isIgnoredColumnMissing(priorRes.error.message)) {
-    const legacy = await supabase
-      .from("transactions")
-      .select("account_id,amount_cents")
-      .eq("budget_id", budget.id)
-      .lt("occurred_on", startDate);
+    const legacy = await fetchAllRows((options) =>
+      supabase
+        .from("transactions")
+        .select("account_id,amount_cents", options)
+        .eq("budget_id", budget.id)
+        .lt("occurred_on", startDate),
+    );
     if (legacy.error) throw new Error(legacy.error.message);
     priorRows = legacy.data as typeof priorRows;
   } else if (priorRes.error) {

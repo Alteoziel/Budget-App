@@ -6,6 +6,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -18,6 +19,9 @@ import {
 } from "@/lib/offline/db";
 import type { OfflineOutboxItem, OfflineSnapshot } from "@/lib/offline/types";
 import { REAUTH_INTERVAL_MS } from "@/lib/auth/reauth";
+
+const OFFLINE_COPY_DELAY_MS = 5_000;
+const OFFLINE_COPY_MAX_AGE_MS = 5 * 60_000;
 
 type OfflineContextValue = {
   online: boolean;
@@ -65,6 +69,7 @@ export function OfflineProvider({
   );
   const [snapshot, setSnapshot] = useState<OfflineSnapshot | null>(null);
   const [outboxCount, setOutboxCount] = useState(0);
+  const lastRefreshAt = useRef(0);
 
   const refreshOutboxCount = useCallback(async () => {
     try {
@@ -96,6 +101,7 @@ export function OfflineProvider({
       setSnapshot(local);
       return;
     }
+    lastRefreshAt.current = Date.now();
     try {
       const response = await fetch("/api/offline/snapshot", {
         credentials: "same-origin",
@@ -176,39 +182,45 @@ export function OfflineProvider({
         setSnapshot(local);
         await refreshOutboxCount();
         if (!navigator.onLine || cancelled) return;
-        await refreshSnapshot();
         await flushOutbox();
-        // Warm the Offline page in the service-worker page cache.
-        void fetch("/offline", {
-          credentials: "same-origin",
-          headers: { Accept: "text/html" },
-        });
       })();
     }, 0);
+    // The offline copy costs as much as loading two screens, so it waits until
+    // the screen the user actually asked for has finished loading.
+    const idle = window.setTimeout(() => {
+      if (cancelled || !navigator.onLine) return;
+      void refreshSnapshot();
+      // Warm the Offline page in the service-worker page cache.
+      void fetch("/offline", {
+        credentials: "same-origin",
+        headers: { Accept: "text/html" },
+      }).catch(() => {});
+    }, OFFLINE_COPY_DELAY_MS);
     return () => {
       cancelled = true;
       window.clearTimeout(boot);
+      window.clearTimeout(idle);
     };
-  }, [
-    flushOutbox,
-    readCurrentSnapshot,
-    refreshOutboxCount,
-    refreshSnapshot,
-  ]);
+  }, [flushOutbox, readCurrentSnapshot, refreshOutboxCount, refreshSnapshot]);
 
+  // Coming back online: send queued changes and update the offline copy.
+  const wasOffline = useRef(false);
   useEffect(() => {
-    if (!online) return;
-    const id = window.setTimeout(() => {
-      void flushOutbox();
-      void refreshSnapshot();
-    }, 0);
-    return () => window.clearTimeout(id);
+    if (!online) {
+      wasOffline.current = true;
+      return;
+    }
+    if (!wasOffline.current) return;
+    wasOffline.current = false;
+    void flushOutbox();
+    void refreshSnapshot();
   }, [online, flushOutbox, refreshSnapshot]);
 
   // Refresh the local cache after normal navigations while online.
   useEffect(() => {
     if (!online) return;
     const onFocus = () => {
+      if (Date.now() - lastRefreshAt.current < OFFLINE_COPY_MAX_AGE_MS) return;
       void refreshSnapshot();
     };
     window.addEventListener("focus", onFocus);

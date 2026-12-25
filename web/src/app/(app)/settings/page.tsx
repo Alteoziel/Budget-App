@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { AppShell } from "@/components/AppShell";
+import { RequestBankFollowUp } from "@/components/BankSyncOnOpen";
 import { FeedbackSettings } from "@/components/FeedbackSettings";
 import { FlashError } from "@/components/FlashError";
 import { ImportForm } from "@/components/ImportForm";
@@ -28,8 +29,7 @@ import {
 } from "@/lib/actions";
 import { listUserBudgets, requireBudget, roleAtLeast } from "@/lib/budget-context";
 import { listRecentBudgetChanges } from "@/lib/change-log";
-import { createClient } from "@/lib/supabase/server";
-import { plaidConfigured, plaidEnvName } from "@/lib/plaid/client";
+import { plaidConfigured } from "@/lib/plaid/client";
 
 function SettingsCard({
   title,
@@ -51,12 +51,43 @@ function SettingsCard({
       }
     >
       <div>
-        <h3 className="font-display text-lg font-bold text-ink-900">{title}</h3>
+        <h3 className="text-base font-bold text-ink-900">{title}</h3>
         {description ? <p className="mt-1 text-xs text-ink-600">{description}</p> : null}
       </div>
       {children}
     </div>
   );
+}
+
+function timeAgo(iso: string): string {
+  const minutes = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000));
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} hour${hours === 1 ? "" : "s"} ago`;
+  const days = Math.round(hours / 24);
+  return `${days} day${days === 1 ? "" : "s"} ago`;
+}
+
+type Passkey = {
+  id: string;
+  friendly_name?: string | null;
+  created_at: string;
+  last_used_at?: string | null;
+};
+
+async function listPasskeys(
+  supabase: Awaited<ReturnType<typeof requireBudget>>["supabase"],
+): Promise<{ list: Passkey[]; error: string | null }> {
+  try {
+    const { data, error } = await supabase.auth.passkey.list();
+    return error ? { list: [], error: error.message } : { list: data ?? [], error: null };
+  } catch (err) {
+    return {
+      list: [],
+      error: err instanceof Error ? err.message : "Could not load passkeys.",
+    };
+  }
 }
 
 export default async function SettingsPage({
@@ -69,139 +100,187 @@ export default async function SettingsPage({
     notice?: string;
     import?: string;
     changes?: string;
+    synced?: string;
   }>;
 }) {
   const params = await searchParams;
-  const { budget, role, user } = await requireBudget("viewer");
-  const budgets = await listUserBudgets();
-  const supabase = await createClient();
+  const { supabase, budget, role, user } = await requireBudget("viewer");
   const canAdmin = roleAtLeast(role, "admin");
   const isOwner = role === "owner";
   const canEdit = roleAtLeast(role, "editor");
-  const recentChanges = canEdit
-    ? await listRecentBudgetChanges(supabase, budget.id)
-    : [];
 
-  const { data: profile } = await supabase
+  // Everything here is independent, so ask for it all at once.
+  const [
+    budgets,
+    recentChanges,
+    passkeys,
+    { data: memberRows },
+    { data: invites },
+    { data: plaidItemRows },
+    { data: lastSyncRow },
+  ] = await Promise.all([
+    listUserBudgets(),
+    canEdit ? listRecentBudgetChanges(supabase, budget.id) : [],
+    listPasskeys(supabase),
+    supabase
+      .from("budget_members")
+      .select("id,user_id,role")
+      .eq("budget_id", budget.id)
+      .order("role"),
+    canAdmin
+      ? supabase
+          .from("budget_invites")
+          .select("id,kind,role,uses,max_uses,expires_at,revoked_at,created_at")
+          .eq("budget_id", budget.id)
+          .order("created_at", { ascending: false })
+      : { data: [] as Array<Record<string, unknown>> },
+    canAdmin
+      ? supabase
+          .from("plaid_items")
+          .select("id,institution_name,status,last_synced_at,last_error,created_at,item_id")
+          .eq("budget_id", budget.id)
+          .neq("status", "disconnected")
+          .order("created_at", { ascending: false })
+      : { data: [] as Array<Record<string, unknown>> },
+    canAdmin
+      ? supabase
+          .from("sync_runs")
+          .select("errors")
+          .eq("budget_id", budget.id)
+          .order("started_at", { ascending: false })
+          .limit(1)
+          .maybeSingle()
+      : { data: null },
+  ]);
+  const plaidItems: Array<Record<string, unknown>> = plaidItemRows ?? [];
+  const lastSync = lastSyncRow as { errors: string | null } | null;
+
+  // Names depend on who the members are. The signed-in user may not be listed.
+  const memberIds = [...new Set([user.id, ...(memberRows ?? []).map((m) => m.user_id)])];
+  const { data: profiles } = await supabase
     .from("profiles")
-    .select("display_name")
-    .eq("id", user.id)
-    .maybeSingle();
-
-  let initialPasskeys: Array<{
-    id: string;
-    friendly_name?: string | null;
-    created_at: string;
-    last_used_at?: string | null;
-  }> = [];
-  let passkeyLoadError: string | null = null;
-  try {
-    const { data, error } = await supabase.auth.passkey.list();
-    if (error) passkeyLoadError = error.message;
-    else initialPasskeys = data ?? [];
-  } catch (err) {
-    passkeyLoadError =
-      err instanceof Error ? err.message : "Could not load passkeys.";
-  }
-
-  const { data: memberRows } = await supabase
-    .from("budget_members")
-    .select("id,user_id,role")
-    .eq("budget_id", budget.id)
-    .order("role");
-
-  const memberIds = (memberRows ?? []).map((m) => m.user_id);
-  const { data: profiles } = memberIds.length
-    ? await supabase.from("profiles").select("id,display_name").in("id", memberIds)
-    : { data: [] as Array<{ id: string; display_name: string | null }> };
+    .select("id,display_name")
+    .in("id", memberIds);
   const nameById = new Map((profiles ?? []).map((p) => [p.id, p.display_name]));
-
-  const { data: invites } = canAdmin
-    ? await supabase
-        .from("budget_invites")
-        .select("id,kind,role,uses,max_uses,expires_at,revoked_at,created_at")
-        .eq("budget_id", budget.id)
-        .order("created_at", { ascending: false })
-    : { data: [] as Array<Record<string, unknown>> };
-
   const plaidReady = plaidConfigured();
-  const plaidEnv = plaidEnvName();
-
-  let plaidItems: Array<Record<string, unknown>> = [];
-  let lastSync: Record<string, unknown> | null = null;
-  if (canAdmin) {
-    const itemsRes = await supabase
-      .from("plaid_items")
-      .select("id,institution_name,status,last_synced_at,last_error,created_at,item_id")
-      .eq("budget_id", budget.id)
-      .neq("status", "disconnected")
-      .order("created_at", { ascending: false });
-    if (!itemsRes.error) plaidItems = itemsRes.data ?? [];
-
-    const syncRes = await supabase
-      .from("sync_runs")
-      .select("started_at,finished_at,inserted,updated,errors,source")
-      .eq("budget_id", budget.id)
-      .order("started_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    if (!syncRes.error) lastSync = (syncRes.data as Record<string, unknown> | null) ?? null;
-  }
 
   return (
-    <AppShell title="Settings" subtitle={budget.name}>
+    <AppShell title="Settings">
       <FlashError message={params.error} />
       <FlashError message={params.notice} tone="success" />
+      {params.synced ? <RequestBankFollowUp /> : null}
+
+      {canAdmin ? (
+        <SettingsCategory
+          title="Bank"
+          description={
+            plaidItems.length > 0
+              ? plaidItems.map((item) => String(item.institution_name || "Bank")).join(", ")
+              : "Connect a bank to bring in transactions"
+          }
+          defaultOpen={Boolean(params.notice || params.error)}
+        >
+          <div className="card-surface space-y-3 rounded-2xl p-4">
+            {plaidReady ? (
+              <PlaidLinkButton />
+            ) : (
+              <p className="text-sm text-ink-600">
+                Bank connections aren’t set up on this version of the app.
+              </p>
+            )}
+
+            {lastSync?.errors ? (
+              <p className="text-sm text-coral-600">
+                The last sync had a problem: {lastSync.errors}
+              </p>
+            ) : null}
+
+            <ul className="divide-y divide-ink-900/5">
+              {plaidItems.map((item) => (
+                <li key={String(item.id)} className="space-y-2 py-3 text-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="font-semibold text-ink-900">
+                        {String(item.institution_name || "Bank")}
+                      </p>
+                      <p className="text-xs text-ink-600">
+                        {item.last_synced_at
+                          ? `Updated ${timeAgo(String(item.last_synced_at))}`
+                          : "Not synced yet"}
+                      </p>
+                      {item.last_error ? (
+                        <p className="text-xs text-coral-500">{String(item.last_error)}</p>
+                      ) : null}
+                    </div>
+                    <div className="flex gap-2">
+                      <form action={syncPlaidNowAction}>
+                        <input type="hidden" name="item_id" value={String(item.id)} />
+                        <PendingSubmitButton
+                          pendingLabel="Syncing…"
+                          className="min-h-11 rounded-lg px-2 text-sm font-semibold text-moss-600"
+                        >
+                          Sync now
+                        </PendingSubmitButton>
+                      </form>
+                    </div>
+                  </div>
+                  <details>
+                    <summary className="flex min-h-9 cursor-pointer list-none items-center text-[13px] font-semibold text-ink-500">
+                      More options
+                    </summary>
+                    <form action={syncPlaidNowAction}>
+                      <input type="hidden" name="item_id" value={String(item.id)} />
+                      <input type="hidden" name="full" value="1" />
+                      <PendingSubmitButton
+                        pendingLabel="Checking…"
+                        className="text-sm font-semibold text-moss-600"
+                      >
+                        Re-check full history
+                      </PendingSubmitButton>
+                      <p className="text-[13px] text-ink-500">
+                        Finds anything missing. Bank transactions you deleted will come back.
+                      </p>
+                    </form>
+                    <form action={disconnectPlaidItemAction}>
+                      <input type="hidden" name="item_id" value={String(item.id)} />
+                      <PendingSubmitButton
+                        pendingLabel="Disconnecting…"
+                        className="text-sm font-semibold text-coral-600"
+                      >
+                        Disconnect
+                      </PendingSubmitButton>
+                    </form>
+                  </details>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </SettingsCategory>
+      ) : null}
 
       <SettingsCategory
         title="You"
-        description="Your profile, appearance, and this device."
+        description="Profile, sign-in, light or dark"
       >
         <SettingsCard title="Profile">
           <ProfileSettings
             email={user.email ?? ""}
-            displayName={profile?.display_name || user.user_metadata?.display_name || ""}
+            displayName={nameById.get(user.id) || user.user_metadata?.display_name || ""}
           />
         </SettingsCard>
 
         <SettingsCard
           title="Passkeys"
-          description="Biometric sign-in for this account. You can also sign in with email and password anytime."
+          description="Sign in with your face or fingerprint."
         >
           <PasskeySettings
-            initialPasskeys={initialPasskeys}
-            initialError={passkeyLoadError}
+            initialPasskeys={passkeys.list}
+            initialError={passkeys.error}
           />
         </SettingsCard>
 
         <SettingsCard title="Appearance" description="Choose light, dark, or follow your device.">
           <ThemeToggle />
-        </SettingsCard>
-
-        <SettingsCard
-          title="Auto-assign & AP"
-          description="How Ready to assign can be spread across categories."
-        >
-          <ul className="space-y-2 text-sm text-ink-700">
-            <li>
-              <span className="font-bold text-ink-900">Regular</span> uses each
-              category’s <span className="font-semibold">auto:%</span> and{" "}
-              <span className="font-semibold">auto:#</span> rules.
-            </li>
-            <li>
-              <span className="font-bold text-ink-900">Priority</span> funds
-              categories in <span className="font-semibold">AP</span> order
-              (Auto Priority). Lower numbers fill first; ties split evenly until
-              each category’s goal is met — or its{" "}
-              <span className="font-semibold">auto:#</span> amount if it has no
-              goal.
-            </li>
-            <li>
-              On Budget, expand a category, enter a whole number, and tap{" "}
-              <span className="font-semibold">AP</span> (0 clears). Switch
-              Regular / Priority next to Auto-assign.
-            </li>
-          </ul>
         </SettingsCard>
 
         <SettingsCard
@@ -213,7 +292,7 @@ export default async function SettingsPage({
             href="/offline"
             className="inline-flex min-h-11 items-center text-sm font-bold text-moss-500"
           >
-            Open offline cache →
+            View the offline copy
           </Link>
         </SettingsCard>
 
@@ -226,20 +305,8 @@ export default async function SettingsPage({
       </SettingsCategory>
 
       <SettingsCategory
-        title="Feedback"
-        description="Tell us what’s working, what’s broken, or what you want next."
-      >
-        <SettingsCard
-          title="Send a note"
-          description="Feedback, feature requests, and bug reports go to the app maintainers. Include enough detail that we can act on it."
-        >
-          <FeedbackSettings />
-        </SettingsCard>
-      </SettingsCategory>
-
-      <SettingsCategory
         title="Budgets"
-        description="Create, switch, and rename the budget you’re working in."
+        description="Create, switch or rename"
       >
         <SettingsCard
           title="Budgets manager"
@@ -309,19 +376,18 @@ export default async function SettingsPage({
       </SettingsCategory>
 
       <SettingsCategory
-        title="People & access"
-        description="Who can view or edit this budget, and how they join."
+        title="People"
+        description="Sharing, and undoing recent changes"
         defaultOpen={Boolean(
           params.invite ||
             params.changes ||
-            params.notice ||
             (params.error && /invite|undo|change/i.test(params.error)),
         )}
       >
         {canEdit ? (
           <SettingsCard
             title="Recent changes"
-            description="Review deletes, edits, and auto-assign runs from the last 7 days and undo mistakes. Older history is permanently removed."
+            description="Undo edits and deletes from the last 7 days."
           >
             <RecentChangesOverlay
               changes={recentChanges}
@@ -440,7 +506,7 @@ export default async function SettingsPage({
 
       <SettingsCategory
         title="Import"
-        description="Bring YNAB Reflect or register CSV exports into this budget."
+        description="Bring a budget over from YNAB"
         defaultOpen={Boolean(params.import)}
       >
         <SettingsCard
@@ -472,91 +538,21 @@ export default async function SettingsPage({
         </SettingsCard>
       </SettingsCategory>
 
-      {canAdmin ? (
-        <SettingsCategory
-          title="Connections"
-          description="Bank sync and other linked services for this budget."
+      <SettingsCategory
+        title="Feedback"
+        description="Report a problem or ask for something"
+      >
+        <SettingsCard
+          title="Send a note"
+          description="Say what happened or what you’d like to see."
         >
-          <SettingsCard
-            title="Bank sync (Plaid)"
-            description={`Environment: ${plaidEnv}. Daily cron at 6:15 AM Mountain. Opening or returning to the app also runs the same full bank sync as Sync now if there hasn’t been a sync in the last hour. Sync now re-links bank accounts into this budget, asks Plaid for a refresh when available, and imports pending charges — you do not need to disconnect.`}
-          >
-            {plaidReady ? (
-              <PlaidLinkButton />
-            ) : (
-              <p className="rounded-xl bg-amber-100/80 px-3 py-2 text-xs text-amber-950">
-                Plaid is not configured. Add{" "}
-                <code className="font-mono">PLAID_CLIENT_ID</code>,{" "}
-                <code className="font-mono">PLAID_SECRET</code>,{" "}
-                <code className="font-mono">PLAID_ENV</code> (sandbox/development/production),{" "}
-                <code className="font-mono">SUPABASE_SECRET_KEY</code>,{" "}
-                <code className="font-mono">BANK_TOKEN_ENCRYPTION_KEY</code>, and{" "}
-                <code className="font-mono">CRON_SECRET</code> in Doppler.
-              </p>
-            )}
-
-            {lastSync ? (
-              <p className="text-xs text-ink-600">
-                Last sync ({String(lastSync.source)}):{" "}
-                {lastSync.finished_at
-                  ? new Date(String(lastSync.finished_at)).toLocaleString()
-                  : "in progress"}{" "}
-                · +{String(lastSync.inserted)} / ~{String(lastSync.updated)}
-                {lastSync.errors ? (
-                  <span className="mt-1 block text-coral-500">{String(lastSync.errors)}</span>
-                ) : null}
-              </p>
-            ) : null}
-
-            <ul className="divide-y divide-ink-900/5">
-              {plaidItems.map((item) => (
-                <li key={String(item.id)} className="space-y-2 py-3 text-sm">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <p className="font-semibold text-ink-900">
-                        {String(item.institution_name || "Bank")}
-                      </p>
-                      <p className="text-xs text-ink-600">
-                        {String(item.status)}
-                        {item.last_synced_at
-                          ? ` · synced ${new Date(String(item.last_synced_at)).toLocaleString()}`
-                          : " · never synced"}
-                      </p>
-                      {item.last_error ? (
-                        <p className="text-xs text-coral-500">{String(item.last_error)}</p>
-                      ) : null}
-                    </div>
-                    <div className="flex gap-2">
-                      <form action={syncPlaidNowAction}>
-                        <input type="hidden" name="item_id" value={String(item.id)} />
-                        <PendingSubmitButton
-                          pendingLabel="Syncing…"
-                          className="min-h-11 text-xs font-bold text-moss-500"
-                        >
-                          Sync now
-                        </PendingSubmitButton>
-                      </form>
-                      <form action={disconnectPlaidItemAction}>
-                        <input type="hidden" name="item_id" value={String(item.id)} />
-                        <PendingSubmitButton
-                          pendingLabel="…"
-                          className="min-h-11 text-xs font-bold text-coral-500"
-                        >
-                          Disconnect
-                        </PendingSubmitButton>
-                      </form>
-                    </div>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </SettingsCard>
-        </SettingsCategory>
-      ) : null}
+          <FeedbackSettings />
+        </SettingsCard>
+      </SettingsCategory>
 
       <SettingsCategory
-        title="Danger zone"
-        description="Leaving or deleting a budget can’t be undone lightly."
+        title="Leave or delete"
+        description="Leave this budget, or delete it for everyone"
       >
         <SettingsCard title="Leave budget" danger>
           <form action={leaveBudgetAction}>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState, useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { Money } from "@/components/Money";
 import { OverspentFixer, type FixerStage } from "@/components/OverspentFixer";
 import { PendingSubmitButton } from "@/components/PendingSubmitButton";
@@ -56,9 +56,8 @@ export function BudgetOverview({
     readStoredMode,
     () => "regular" as AutoAssignMode,
   );
-  const selectMode = useCallback((mode: AutoAssignMode) => {
-    writeStoredMode(mode);
-  }, []);
+  const usesPriority =
+    assignMode === "priority" || rows.some((row) => row.assignPriority > 0);
   const shortfall = readyToAssignCents < 0;
   const canAutoAssign = readyToAssignCents > 0;
   const canFix = shortfall || rows.some((row) => row.availableCents < 0);
@@ -87,7 +86,7 @@ export function BudgetOverview({
         }`}
       >
         <div className="min-w-0 flex-1">
-          <p className="text-[11px] font-bold uppercase tracking-[0.16em] opacity-80">
+          <p className="text-sm font-semibold opacity-80">
             Ready to assign
           </p>
           <p className="font-display text-2xl font-bold leading-tight">
@@ -103,45 +102,15 @@ export function BudgetOverview({
         {canAutoAssign ? (
           <form
             action={autoAssignAction}
-            className="flex shrink-0 flex-col items-stretch gap-1.5 sm:flex-row sm:items-center"
+            className="shrink-0"
           >
             <input type="hidden" name="month" value={month} />
             <input type="hidden" name="mode" value={assignMode} />
-            <div
-              role="group"
-              aria-label="Auto-assign mode"
-              className="flex rounded-xl bg-ink-900/10 p-0.5 dark:bg-ink-900/40"
-            >
-              <button
-                type="button"
-                aria-pressed={assignMode === "regular"}
-                onClick={() => selectMode("regular")}
-                className={`min-h-9 touch-manipulation rounded-[0.65rem] px-2.5 text-[11px] font-bold transition ${
-                  assignMode === "regular"
-                    ? "bg-sand-50 text-ink-900 shadow-sm dark:bg-ink-50 dark:text-sand-50"
-                    : "text-ink-700 opacity-80 hover:opacity-100 dark:text-sand-100"
-                }`}
-              >
-                Regular
-              </button>
-              <button
-                type="button"
-                aria-pressed={assignMode === "priority"}
-                onClick={() => selectMode("priority")}
-                className={`min-h-9 touch-manipulation rounded-[0.65rem] px-2.5 text-[11px] font-bold transition ${
-                  assignMode === "priority"
-                    ? "bg-sand-50 text-ink-900 shadow-sm dark:bg-ink-50 dark:text-sand-50"
-                    : "text-ink-700 opacity-80 hover:opacity-100 dark:text-sand-100"
-                }`}
-              >
-                Priority
-              </button>
-            </div>
             <PendingSubmitButton
               pendingLabel="Assigning…"
-              className="min-h-11 rounded-xl bg-moss-500 px-4 text-sm font-bold text-sand-50 disabled:opacity-60"
+              className="min-h-11 rounded-xl bg-[#f4f5f3] px-4 text-sm font-bold text-[#1b3328] disabled:opacity-60"
             >
-              Auto-assign
+              Assign for me
             </PendingSubmitButton>
           </form>
         ) : canFix ? (
@@ -154,15 +123,30 @@ export function BudgetOverview({
                 : "bg-coral-500 text-sand-50"
             }`}
           >
-            Fix Now
+            Cover it
           </button>
         ) : (
           <p className="shrink-0 text-xs font-semibold opacity-80">All assigned</p>
         )}
       </section>
+      {canAutoAssign && usesPriority ? (
+        <label className="mt-2 flex items-center justify-between gap-3 px-1 text-sm text-ink-600">
+          “Assign for me” fills categories by
+          <select
+            value={assignMode}
+            onChange={(event) =>
+              writeStoredMode(event.target.value === "priority" ? "priority" : "regular")
+            }
+            className="min-h-11 rounded-lg border border-ink-900/10 bg-white px-2 text-sm font-semibold text-ink-900"
+          >
+            <option value="regular">their share</option>
+            <option value="priority">priority order</option>
+          </select>
+        </label>
+      ) : null}
       {shortfall ? (
         <p className="mt-2 text-xs font-semibold text-coral-600">
-          You have assigned more than you have — cover the shortfall before assigning more.
+          You’ve assigned more than you have. Tap “Cover it” to fix that.
         </p>
       ) : null}
     </>

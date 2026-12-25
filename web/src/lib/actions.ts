@@ -20,7 +20,7 @@ import {
   type AutoAssignMode,
 } from "@/lib/auto-assign";
 import { getBudgetRows } from "@/lib/budget-data";
-import { requireBudget, setActiveBudgetId } from "@/lib/budget-context";
+import { getCurrentUser, requireBudget, setActiveBudgetId } from "@/lib/budget-context";
 import { hasRecentPrimarySignIn } from "@/lib/auth/reauth";
 import {
   isPasskeyApiUnavailable,
@@ -33,6 +33,7 @@ import {
 } from "@/lib/password-reset";
 import { safeInternalPath } from "@/lib/paths";
 import { absoluteUrl, siteOrigin } from "@/lib/site-url";
+import { fetchAllRows } from "@/lib/supabase/batch";
 import { createClient } from "@/lib/supabase/server";
 import type { BudgetRole } from "@/lib/types";
 import {
@@ -72,9 +73,7 @@ const ACCOUNT_TYPES = new Set([
 
 async function requireUser() {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
   if (!user) redirect("/login");
   if (!hasRecentPrimarySignIn(user.last_sign_in_at)) {
     await supabase.auth.signOut();
@@ -481,11 +480,19 @@ export async function deleteAccountAction(formData: FormData) {
     redirectWithError("/accounts", "Account not found.");
   }
 
-  const { data: accountTxns } = await supabase
-    .from("transactions")
-    .select("*")
-    .eq("budget_id", budget.id)
-    .eq("account_id", accountId);
+  const { data: accountTxns, error: accountTxnsError } = await fetchAllRows<
+    Record<string, unknown>
+  >((options) =>
+    supabase
+      .from("transactions")
+      .select("*", options)
+      .eq("budget_id", budget.id)
+      .eq("account_id", accountId),
+  );
+  // Without a complete copy, undo would silently lose transactions.
+  if (accountTxnsError) {
+    redirectWithError("/accounts", "Could not back up this account, so it was not deleted.");
+  }
 
   await recordBudgetChange(supabase, {
     budgetId: budget.id,
@@ -894,11 +901,13 @@ export async function deleteCategoryAction(formData: FormData) {
       .select("*")
       .eq("budget_id", budget.id)
       .eq("category_id", categoryId),
-    supabase
-      .from("transactions")
-      .select("id")
-      .eq("budget_id", budget.id)
-      .eq("category_id", categoryId),
+    fetchAllRows<{ id: string }>((options) =>
+      supabase
+        .from("transactions")
+        .select("id", options)
+        .eq("budget_id", budget.id)
+        .eq("category_id", categoryId),
+    ),
   ]);
 
   await recordBudgetChange(supabase, {
@@ -1053,11 +1062,13 @@ export async function deleteCategoryGroupAction(formData: FormData) {
         .select("*")
         .eq("budget_id", budget.id)
         .in("category_id", categoryIds),
-      supabase
-        .from("transactions")
-        .select("id,category_id")
-        .eq("budget_id", budget.id)
-        .in("category_id", categoryIds),
+      fetchAllRows<{ id: string; category_id: string }>((options) =>
+        supabase
+          .from("transactions")
+          .select("id,category_id", options)
+          .eq("budget_id", budget.id)
+          .in("category_id", categoryIds),
+      ),
     ]);
     months = (monthsRes.data ?? []) as Record<string, unknown>[];
     for (const txn of linkedRes.data ?? []) {
@@ -1269,12 +1280,13 @@ export async function categoryAmountAction(formData: FormData) {
   if (intent === "auto_percent") {
     const percent = Number(amountRaw);
     if (!Number.isFinite(percent) || percent < 0 || percent > 100) {
-      budgetError(month, "Enter a percentage between 0 and 100.");
+      budgetError(month, "Enter a percentage from 0 to 100.");
     }
     const { error } = await supabase
       .from("categories")
       .update({
-        assign_mode: "percent",
+        // Clearing one rule must not switch off the other.
+        ...(percent > 0 ? { assign_mode: "percent" } : {}),
         assign_percent: Math.round(percent * 100) / 100,
       })
       .eq("budget_id", budget.id)
@@ -1284,7 +1296,7 @@ export async function categoryAmountAction(formData: FormData) {
         month,
         /assign_mode|assign_percent|column|schema cache/i.test(error.message)
           ? "Run the assign_fixed_cents migration in Supabase, then try again."
-          : "Could not save auto:% rule.",
+          : "Could not save that percentage.",
       );
     }
     revalidatePath("/budget");
@@ -1294,12 +1306,12 @@ export async function categoryAmountAction(formData: FormData) {
   if (intent === "auto_fixed") {
     const cents = dollarsToCents(amountRaw || "0");
     if (cents === null || cents < 0) {
-      budgetError(month, "Enter a valid dollar amount for auto:#.");
+      budgetError(month, "Enter a valid dollar amount.");
     }
     const { error } = await supabase
       .from("categories")
       .update({
-        assign_mode: "fixed",
+        assign_mode: cents > 0 ? "fixed" : "percent",
         assign_fixed_cents: cents,
       })
       .eq("budget_id", budget.id)
@@ -1309,7 +1321,7 @@ export async function categoryAmountAction(formData: FormData) {
         month,
         /assign_mode|assign_fixed|column|schema cache/i.test(error.message)
           ? "Run the assign_fixed_cents migration in Supabase, then try again."
-          : "Could not save auto:# rule.",
+          : "Could not save that amount.",
       );
     }
     revalidatePath("/budget");
@@ -1326,7 +1338,7 @@ export async function categoryAmountAction(formData: FormData) {
     ) {
       budgetError(
         month,
-        "Enter a whole-number AP priority (0 clears; 1 funds before 2).",
+        "Enter a whole number, or 0 to turn priority off.",
       );
     }
     const { error } = await supabase
@@ -1339,7 +1351,7 @@ export async function categoryAmountAction(formData: FormData) {
         month,
         /assign_priority|column|schema cache/i.test(error.message)
           ? "Run the assign_priority migration in Supabase, then try again."
-          : "Could not save AP priority.",
+          : "Could not save that priority.",
       );
     }
     revalidatePath("/budget");
@@ -1419,7 +1431,7 @@ export async function autoAssignAction(formData: FormData) {
   if (readyToAssignCents <= 0) {
     budgetError(
       month,
-      "Ready to assign is not positive. Use Fix Now to cover the shortfall first.",
+      "There’s nothing left to assign.",
     );
   }
 
@@ -1454,7 +1466,7 @@ export async function autoAssignAction(formData: FormData) {
     budgetError(month, distError);
   }
   if (totalAdded <= 0) {
-    budgetError(month, "Nothing to auto-assign.");
+    budgetError(month, "No category has an automatic amount yet. Open a category to set one.");
   }
 
   const touchedCategoryIds = assignments
@@ -1475,22 +1487,23 @@ export async function autoAssignAction(formData: FormData) {
     budgetError(month, "Could not save budget month.");
   }
 
-  for (const assignment of assignments) {
-    if (assignment.addedCents <= 0) continue;
-    const { error } = await supabase.from("category_months").upsert(
-      {
+  // One statement, so it either all applies or none of it does.
+  const now = new Date().toISOString();
+  const { error: assignError } = await supabase.from("category_months").upsert(
+    assignments
+      .filter((assignment) => assignment.addedCents > 0)
+      .map((assignment) => ({
         user_id: user.id,
         budget_id: budget.id,
         category_id: assignment.categoryId,
         month,
         assigned_cents: assignment.assignedCents,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: "budget_id,category_id,month" },
-    );
-    if (error) {
-      budgetError(month, "Auto-assign failed partway — try again.");
-    }
+        updated_at: now,
+      })),
+    { onConflict: "budget_id,category_id,month" },
+  );
+  if (assignError) {
+    budgetError(month, "Auto-assign didn’t go through. Nothing was changed — try again.");
   }
 
   const { data: afterMonths } = await supabase
@@ -1864,11 +1877,17 @@ export async function setAccountBalanceAction(formData: FormData) {
   }
 
   const externalId = balanceAnchorExternalId(accountId);
-  const { data: rows, error: sumError } = await supabase
-    .from("transactions")
-    .select("id,amount_cents,external_id")
-    .eq("budget_id", budget.id)
-    .eq("account_id", accountId);
+  const { data: rows, error: sumError } = await fetchAllRows<{
+    id: string;
+    amount_cents: number;
+    external_id: string | null;
+  }>((options) =>
+    supabase
+      .from("transactions")
+      .select("id,amount_cents,external_id", options)
+      .eq("budget_id", budget.id)
+      .eq("account_id", accountId),
+  );
   if (sumError) {
     redirectWithError(`/accounts/${accountId}`, "Could not load account balance.");
   }
@@ -3452,8 +3471,9 @@ export async function syncPlaidNowAction(formData: FormData) {
       "@/lib/plaid/sync"
     );
     const started = new Date().toISOString();
-    // Remap accounts + optional Plaid refresh + full sync. Do not disconnect.
-    const result = await manualSyncPlaidItem(admin, item!);
+    const result = await manualSyncPlaidItem(admin, item!, {
+      mode: formData.get("full") === "1" ? "full" : "check",
+    });
     await admin.from("sync_runs").insert({
       budget_id: budget.id,
       plaid_item_id: item!.id,
@@ -3476,7 +3496,8 @@ export async function syncPlaidNowAction(formData: FormData) {
       );
     }
     redirect(
-      `/settings?notice=${encodeURIComponent(formatManualSyncNotice(result))}`,
+      `/settings?notice=${encodeURIComponent(formatManualSyncNotice(result))}` +
+        (result.refreshRequested ? "&synced=1" : ""),
     );
   } catch (error) {
     unstable_rethrow(error);
@@ -3485,25 +3506,29 @@ export async function syncPlaidNowAction(formData: FormData) {
 }
 
 /**
- * Open-app / resume bank sync — same manual-style pull as Sync now, without
- * redirects, so the client can refresh the UI when it finishes.
+ * Open-app / resume bank sync, without redirects so the client can refresh the
+ * UI when it finishes. `followUp` is the second look a few seconds later.
  */
-export async function syncPlaidOnOpenAction(): Promise<{
+export async function syncPlaidOnOpenAction(followUp = false): Promise<{
   skipped: boolean;
   reason?: string;
   runs?: number;
   inserted?: number;
   updated?: number;
   errors?: string[];
+  refreshRequested?: boolean;
   notice?: string;
 }> {
   const { budget } = await requireBudget("viewer");
 
   try {
     const { forceSyncPlaidForBudget } = await import("@/lib/plaid/catch-up");
-    const result = await forceSyncPlaidForBudget(budget.id);
+    const result = await forceSyncPlaidForBudget(budget.id, {
+      followUp: followUp === true,
+    });
 
-    if (!result.skipped) {
+    // Redrawing every screen is only worth it when something changed.
+    if (result.inserted || result.updated || result.removed) {
       revalidatePath("/budget");
       revalidatePath("/accounts");
       revalidatePath("/transactions");

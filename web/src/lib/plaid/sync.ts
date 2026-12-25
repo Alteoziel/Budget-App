@@ -3,17 +3,16 @@ import type { RemovedTransaction, Transaction as PlaidTxn } from "plaid";
 import {
   getPlaidClient,
   mapPlaidAccountType,
-  plaidAmountToCents,
   plaidErrorCode,
   plaidErrorMessage,
 } from "@/lib/plaid/client";
 import { decryptSecret } from "@/lib/crypto/secrets";
-import {
-  loadPayeeCategoryMemory,
-  resolveCategoryFromPayeeMemory,
-  type PayeeCategoryMemory,
-} from "@/lib/payee-categorization";
-import { suggestMatchForBankTransaction } from "@/lib/transaction-matching";
+import { loadPayeeCategoryMemory } from "@/lib/payee-categorization";
+import { applyPlaidUpdate } from "@/lib/plaid/apply-batch";
+import { siteOrigin } from "@/lib/site-url";
+import { mapWithLimit } from "@/lib/supabase/batch";
+
+export { plaidExternalId, plaidTransactionImportFields } from "@/lib/plaid/apply-batch";
 
 export type SyncResult = {
   inserted: number;
@@ -40,6 +39,8 @@ export type ManualSyncResult = SyncResult & {
 
 export type EnsureAccountsResult = {
   linked: number;
+  /** Accounts that had no mapping (or a different one) before this call. */
+  newlyLinked: number;
   plaidAccountCount: number;
   errors: string[];
 };
@@ -71,8 +72,8 @@ async function markPlaidItemSyncError(
 export type SyncPlaidItemOptions = {
   /**
    * Start from an empty cursor so Plaid re-sends the full available window.
-   * Used by manual "Sync now" to recover transactions previously skipped
-   * (e.g. pending authorizations that advanced the cursor without being stored).
+   * Slow, and it brings back bank transactions the user deleted, so this is
+   * only for newly linked accounts and the explicit "Re-check full history".
    */
   resetCursor?: boolean;
 };
@@ -108,6 +109,10 @@ export function isPlaidSyncMutationDuringPagination(error: unknown): boolean {
 }
 
 const MAX_SYNC_MUTATION_RETRIES = 5;
+/** Plaid's maximum. The default of 100 means five times as many round trips. */
+const PLAID_PAGE_SIZE = 500;
+/** Banks synced at the same time. */
+const PARALLEL_ITEMS = 4;
 
 type SyncPageBatch = {
   added: PlaidTxn[];
@@ -140,6 +145,7 @@ export async function fetchPlaidSyncPages(
     const response = await client.transactionsSync({
       access_token: accessToken,
       cursor,
+      count: PLAID_PAGE_SIZE,
     });
     const data = response.data;
     added.push(...data.added);
@@ -200,15 +206,13 @@ export async function syncPlaidItem(
     (maps ?? []).map((m) => [m.plaid_account_id as string, m.account_id as string]),
   );
 
-  // Learn categories from prior payee assignments once per sync pass.
-  const payeeMemory = await loadPayeeCategoryMemory(supabase, item.budget_id);
-
   // Keep the cursor that started this update so MUTATION_DURING_PAGINATION can
   // restart the entire page loop (not the failed page alone).
   const originalCursor = options.resetCursor
     ? undefined
     : (item.sync_cursor ?? undefined);
 
+  const startedMs = Date.now();
   try {
     let batch: SyncPageBatch | null = null;
     for (let attempt = 0; attempt <= MAX_SYNC_MUTATION_RETRIES; attempt += 1) {
@@ -235,41 +239,32 @@ export async function syncPlaidItem(
     result.plaidAdded += batch.plaidAdded;
     result.plaidModified += batch.plaidModified;
 
-    // Apply only after every page for this update was retrieved successfully.
-    for (const txn of batch.added) {
-      const counts = await upsertPlaidTransaction(supabase, {
-        budgetId: item.budget_id,
-        userId: item.created_by,
-        accountByPlaid,
-        payeeMemory,
-        txn,
-      });
-      result.inserted += counts.inserted;
-      result.updated += counts.updated;
-      result.skippedUnmapped += counts.skippedUnmapped;
-      result.pendingImported += counts.pendingImported;
-    }
-    for (const txn of batch.modified) {
-      const counts = await upsertPlaidTransaction(supabase, {
-        budgetId: item.budget_id,
-        userId: item.created_by,
-        accountByPlaid,
-        payeeMemory,
-        txn,
-      });
-      result.inserted += counts.inserted;
-      result.updated += counts.updated;
-      result.skippedUnmapped += counts.skippedUnmapped;
-      result.pendingImported += counts.pendingImported;
-    }
-    for (const txn of batch.removed) {
-      result.removed += await removePlaidTransaction(supabase, item.budget_id, txn);
-    }
+    const fetchedMs = Date.now();
 
-    await supabase
+    // Apply only after every page for this update was retrieved successfully.
+    const applied = await applyPlaidUpdate(supabase, {
+      budgetId: item.budget_id,
+      userId: item.created_by,
+      accountByPlaid,
+      loadPayeeMemory: () => loadPayeeCategoryMemory(supabase, item.budget_id),
+      changed: [...batch.added, ...batch.modified],
+      removed: batch.removed,
+      replay: originalCursor === undefined,
+    });
+    result.inserted += applied.inserted;
+    result.updated += applied.updated;
+    result.removed += applied.removed;
+    result.skippedUnmapped += applied.skippedUnmapped;
+    result.pendingImported += applied.pendingImported;
+
+    // Keep the old cursor while an account is unlinked, so its transactions
+    // are offered again once it is linked instead of being lost.
+    const nextCursor =
+      applied.skippedUnmapped > 0 ? (item.sync_cursor ?? null) : batch.nextCursor;
+    const { error: cursorErr } = await supabase
       .from("plaid_items")
       .update({
-        sync_cursor: batch.nextCursor,
+        sync_cursor: nextCursor,
         last_synced_at: new Date().toISOString(),
         last_error: null,
         status: "active",
@@ -277,6 +272,16 @@ export async function syncPlaidItem(
       })
       .eq("id", item.id)
       .eq("budget_id", item.budget_id);
+    if (cursorErr) throw new Error(cursorErr.message);
+
+    console.info("[plaid-sync] timing", {
+      item: item.id,
+      received: batch.plaidAdded + batch.plaidModified,
+      inserted: applied.inserted,
+      updated: applied.updated,
+      bankMs: fetchedMs - startedMs,
+      saveMs: Date.now() - fetchedMs,
+    });
   } catch (e) {
     const message = plaidErrorMessage(e, "Plaid sync failed");
     result.errors.push(message);
@@ -290,180 +295,26 @@ export async function syncPlaidItem(
   return result;
 }
 
-/** Stable external_id for a Plaid transaction_id. */
-export function plaidExternalId(transactionId: string): string {
-  return `plaid:${transactionId}`;
-}
-
-/** Fields we persist from a Plaid transaction (pending included as uncleared). */
-export function plaidTransactionImportFields(txn: {
-  transaction_id: string;
-  pending: boolean;
-  pending_transaction_id?: string | null;
-  amount: number;
-  date: string;
-  merchant_name?: string | null;
-  name?: string | null;
-}) {
-  return {
-    externalId: plaidExternalId(txn.transaction_id),
-    pendingExternalId: txn.pending_transaction_id
-      ? plaidExternalId(txn.pending_transaction_id)
-      : null,
-    amountCents: plaidAmountToCents(txn.amount),
-    cleared: !txn.pending,
-    occurredOn: txn.date,
-    payee: (txn.merchant_name || txn.name || "Bank transaction").slice(0, 200),
-  };
-}
-
-async function upsertPlaidTransaction(
-  supabase: SupabaseClient,
-  args: {
-    budgetId: string;
-    userId: string;
-    accountByPlaid: Map<string, string>;
-    payeeMemory: PayeeCategoryMemory;
-    txn: PlaidTxn;
-  },
-): Promise<{
-  inserted: number;
-  updated: number;
-  skippedUnmapped: number;
-  pendingImported: number;
-}> {
-  const accountId = args.accountByPlaid.get(args.txn.account_id);
-  if (!accountId) {
-    return { inserted: 0, updated: 0, skippedUnmapped: 1, pendingImported: 0 };
-  }
-
-  const fields = plaidTransactionImportFields(args.txn);
-  if (fields.amountCents === 0) {
-    return { inserted: 0, updated: 0, skippedUnmapped: 0, pendingImported: 0 };
-  }
-
-  // Pending authorizations are imported as uncleared so recent bank activity
-  // shows up immediately. When they post, Plaid usually sends a new
-  // transaction_id plus pending_transaction_id pointing at the old one.
-  const suggestedCategoryId = resolveCategoryFromPayeeMemory(
-    fields.payee,
-    args.payeeMemory,
-  );
-  const row = {
-    user_id: args.userId,
-    budget_id: args.budgetId,
-    account_id: accountId,
-    category_id: suggestedCategoryId,
-    occurred_on: fields.occurredOn,
-    payee: fields.payee,
-    memo: "",
-    amount_cents: fields.amountCents,
-    cleared: fields.cleared,
-    external_id: fields.externalId,
-  };
-
-  const { data: existingById } = await supabase
-    .from("transactions")
-    .select("id,amount_cents,occurred_on,payee,cleared,external_id,category_id")
-    .eq("budget_id", args.budgetId)
-    .eq("external_id", fields.externalId)
-    .maybeSingle();
-
-  let existing = existingById;
-  // Posted txn replacing a previously imported pending authorization: keep the
-  // same row (and any category the user already assigned) by rewriting external_id.
-  if (!existing?.id && fields.pendingExternalId) {
-    const { data: existingPending } = await supabase
-      .from("transactions")
-      .select("id,amount_cents,occurred_on,payee,cleared,external_id,category_id")
-      .eq("budget_id", args.budgetId)
-      .eq("external_id", fields.pendingExternalId)
-      .maybeSingle();
-    existing = existingPending;
-  }
-
-  if (existing?.id) {
-    const changed =
-      existing.amount_cents !== row.amount_cents ||
-      existing.occurred_on !== row.occurred_on ||
-      existing.payee !== row.payee ||
-      existing.cleared !== fields.cleared ||
-      existing.external_id !== fields.externalId;
-    if (!changed) {
-      return { inserted: 0, updated: 0, skippedUnmapped: 0, pendingImported: 0 };
-    }
-    const { error } = await supabase
-      .from("transactions")
-      .update({
-        amount_cents: row.amount_cents,
-        occurred_on: row.occurred_on,
-        payee: row.payee,
-        cleared: fields.cleared,
-        external_id: fields.externalId,
-      })
-      .eq("id", existing.id);
-    if (error) throw error;
-    return { inserted: 0, updated: 1, skippedUnmapped: 0, pendingImported: 0 };
-  }
-
-  const { data: inserted, error } = await supabase
-    .from("transactions")
-    .insert(row)
-    .select("id")
-    .single();
-  if (error) {
-    if (error.message.toLowerCase().includes("duplicate")) {
-      return { inserted: 0, updated: 0, skippedUnmapped: 0, pendingImported: 0 };
-    }
-    throw error;
-  }
-
-  if (inserted?.id) {
-    try {
-      await suggestMatchForBankTransaction(supabase, {
-        budgetId: args.budgetId,
-        accountId,
-        bankTransactionId: inserted.id,
-        amountCents: fields.amountCents,
-        occurredOn: fields.occurredOn,
-      });
-    } catch {
-      // Matching is best-effort; sync should still succeed.
-    }
-  }
-
-  return {
-    inserted: 1,
-    updated: 0,
-    skippedUnmapped: 0,
-    pendingImported: args.txn.pending ? 1 : 0,
-  };
-}
-
-async function removePlaidTransaction(
-  supabase: SupabaseClient,
-  budgetId: string,
-  txn: RemovedTransaction,
-): Promise<number> {
-  if (!txn.transaction_id) return 0;
-  const { data, error } = await supabase
-    .from("transactions")
-    .delete()
-    .eq("budget_id", budgetId)
-    .eq("external_id", plaidExternalId(txn.transaction_id))
-    .select("id");
-  if (error) throw error;
-  return data?.length ?? 0;
-}
+export type SyncItemNowOptions = {
+  /**
+   * quick: just pull what changed (opening the app).
+   * check: also re-check account links (Sync now).
+   * full: check, then re-read the whole history.
+   */
+  mode?: "quick" | "check" | "full";
+};
 
 /**
- * Manual "Sync now": remap accounts, ask Plaid to refresh from the bank when
- * available, then full-sync. Does not require disconnecting / re-linking.
+ * Sync one bank while the user waits. Asks the bank for fresh data too, but
+ * never waits for it: Plaid delivers that later through the webhook, and the
+ * app checks once more shortly after (see BankSyncOnOpen).
  */
 export async function manualSyncPlaidItem(
   supabase: SupabaseClient,
   item: ItemRow & { institution_name?: string | null },
+  options: SyncItemNowOptions = {},
 ): Promise<ManualSyncResult> {
+  const mode = options.mode ?? "check";
   const result: ManualSyncResult = {
     ...emptySyncResult(),
     accountsLinked: 0,
@@ -490,76 +341,94 @@ export async function manualSyncPlaidItem(
     return result;
   }
 
-  try {
-    const linked = await ensureLocalAccountsForItem(supabase, {
-      budgetId: item.budget_id,
-      userId: item.created_by,
-      itemRowId: item.id,
-      accessToken,
-      institutionName: item.institution_name || "Linked bank",
-    });
-    result.accountsLinked = linked.linked;
-    result.plaidAccountCount = linked.plaidAccountCount;
-    result.accountLinkErrors = linked.errors;
-  } catch (e) {
-    // Still attempt sync with whatever accounts are already mapped.
-    result.accountLinkErrors.push(
-      plaidErrorMessage(e, "Could not refresh linked accounts."),
+  async function linkAccounts(): Promise<number> {
+    try {
+      const linked = await ensureLocalAccountsForItem(supabase, {
+        budgetId: item.budget_id,
+        userId: item.created_by,
+        itemRowId: item.id,
+        accessToken,
+        institutionName: item.institution_name || "Linked bank",
+      });
+      result.accountsLinked = linked.linked;
+      result.plaidAccountCount = linked.plaidAccountCount;
+      result.accountLinkErrors = linked.errors;
+      return linked.newlyLinked;
+    } catch (e) {
+      // Still attempt sync with whatever accounts are already mapped.
+      result.accountLinkErrors.push(
+        plaidErrorMessage(e, "Could not refresh linked accounts."),
+      );
+      return 0;
+    }
+  }
+
+  async function pullTransactions(): Promise<void> {
+    if (mode === "quick") {
+      const first = await syncPlaidItem(supabase, item);
+      if (first.skippedUnmapped === 0) {
+        mergeSyncResults(result, first);
+        return;
+      }
+      // A new account appeared at the bank. Link it, then read again; the
+      // cursor did not move, so the second pass includes what was skipped.
+      first.skippedUnmapped = 0;
+      mergeSyncResults(result, first);
+      await linkAccounts();
+      mergeSyncResults(result, await syncPlaidItem(supabase, item));
+      return;
+    }
+    const newlyLinked = await linkAccounts();
+    mergeSyncResults(
+      result,
+      await syncPlaidItem(supabase, item, {
+        resetCursor: mode === "full" || newlyLinked > 0,
+      }),
     );
   }
 
-  try {
-    const statusRes = await client.itemGet({ access_token: accessToken });
-    result.plaidLastSuccessfulUpdate =
-      statusRes.data.status?.transactions?.last_successful_update ?? null;
-  } catch {
-    // Diagnostic only.
-  }
-
-  try {
-    await client.transactionsRefresh({ access_token: accessToken });
-    result.refreshRequested = true;
-  } catch (e) {
-    const code = plaidErrorCode(e);
-    // Transactions Refresh is an optional Plaid add-on; missing access is fine.
-    if (
-      code &&
-      /PRODUCT_NOT_ENABLED|INVALID_PRODUCT|ADDITIONAL_CONSENT_REQUIRED|PRODUCTS_NOT_SUPPORTED/i.test(
-        code,
-      )
-    ) {
-      result.refreshNote =
-        "On-demand bank refresh isn’t enabled on this Plaid account; synced whatever Plaid already has.";
-    } else if (code) {
-      result.refreshNote = plaidErrorMessage(e, "Could not request a bank refresh.");
-    }
-  }
-
-  // Full replay recovers pending txns previously skipped while the cursor advanced.
-  const first = await syncPlaidItem(supabase, item, { resetCursor: true });
-  mergeSyncResults(result, first);
-
-  // If Plaid accepted a refresh, give it a moment and pull incremental updates.
-  if (result.refreshRequested && result.errors.length === 0) {
-    await sleep(4000);
-    const { data: refreshedItem } = await supabase
-      .from("plaid_items")
-      .select("id,budget_id,access_token_encrypted,sync_cursor,created_by")
-      .eq("id", item.id)
-      .eq("budget_id", item.budget_id)
-      .maybeSingle();
-    if (refreshedItem) {
-      const second = await syncPlaidItem(supabase, refreshedItem);
-      mergeSyncResults(result, second);
-    }
+  async function readBankStatus(): Promise<void> {
     try {
-      const statusRes = await client.itemGet({ access_token: accessToken });
+      const { data } = await client.itemGet({ access_token: accessToken });
       result.plaidLastSuccessfulUpdate =
-        statusRes.data.status?.transactions?.last_successful_update ?? null;
+        data.status?.transactions?.last_successful_update ?? null;
+      // Connections made before the site address was configured notify an old
+      // deployment. Point them at the live site.
+      const webhook = `${siteOrigin()}/api/plaid/webhook`;
+      if (process.env.VERCEL_ENV === "production" && data.item.webhook !== webhook) {
+        await client.itemWebhookUpdate({ access_token: accessToken, webhook });
+      }
     } catch {
       // Diagnostic only.
     }
   }
+
+  async function requestBankRefresh(): Promise<void> {
+    try {
+      await client.transactionsRefresh({ access_token: accessToken });
+      result.refreshRequested = true;
+    } catch (e) {
+      const code = plaidErrorCode(e);
+      // Transactions Refresh is an optional Plaid add-on; missing access is fine.
+      if (
+        code &&
+        /PRODUCT_NOT_ENABLED|INVALID_PRODUCT|ADDITIONAL_CONSENT_REQUIRED|PRODUCTS_NOT_SUPPORTED/i.test(
+          code,
+        )
+      ) {
+        result.refreshNote =
+          "On-demand bank refresh isn’t enabled on this Plaid account; synced whatever Plaid already has.";
+      } else if (code) {
+        result.refreshNote = plaidErrorMessage(e, "Could not request a bank refresh.");
+      }
+    }
+  }
+
+  await Promise.all([
+    pullTransactions(),
+    requestBankRefresh(),
+    mode === "quick" ? undefined : readBankStatus(),
+  ]);
 
   // Account mapping failures are the usual reason Sync looks “successful” with
   // large skippedUnmapped counts — surface them as sync errors.
@@ -603,13 +472,7 @@ export function formatManualSyncNotice(result: ManualSyncResult): string {
       `Updated ${result.updated} existing transaction${result.updated === 1 ? "" : "s"}; no new ones.`,
     );
   } else {
-    parts.push("No new transactions from Plaid.");
-  }
-
-  if (result.accountsLinked > 0) {
-    parts.push(
-      `Linked ${result.accountsLinked} bank account${result.accountsLinked === 1 ? "" : "s"}.`,
-    );
+    parts.push("You’re up to date.");
   }
 
   if (result.skippedUnmapped > 0) {
@@ -618,20 +481,8 @@ export function formatManualSyncNotice(result: ManualSyncResult): string {
     );
   }
 
-  if (result.plaidLastSuccessfulUpdate) {
-    parts.push(
-      `Plaid last received data from your bank ${new Date(result.plaidLastSuccessfulUpdate).toLocaleString()}.`,
-    );
-  }
-
-  if (result.inserted === 0 && result.skippedUnmapped === 0) {
-    parts.push(
-      "You don’t need to disconnect — reconnecting won’t pull charges Plaid doesn’t have yet. Try Sync now again after they appear/post at your bank.",
-    );
-  }
-
-  if (result.refreshNote) {
-    parts.push(result.refreshNote);
+  if (result.refreshRequested) {
+    parts.push("Your bank is checking for anything newer; it will appear on its own.");
   }
 
   return parts.join(" ");
@@ -703,6 +554,7 @@ export async function ensureLocalAccountsForItem(
   const plaidAccounts = accountsRes.data.accounts ?? [];
   const result: EnsureAccountsResult = {
     linked: 0,
+    newlyLinked: 0,
     plaidAccountCount: plaidAccounts.length,
     errors: [],
   };
@@ -723,7 +575,7 @@ export async function ensureLocalAccountsForItem(
 
   const { data: existingMaps, error: mapErr } = await supabase
     .from("plaid_accounts")
-    .select("id,plaid_account_id,account_id")
+    .select("id,plaid_account_id,account_id,plaid_item_id")
     .eq("budget_id", args.budgetId);
   if (mapErr) {
     result.errors.push(mapErr.message);
@@ -735,6 +587,11 @@ export async function ensureLocalAccountsForItem(
       m.plaid_account_id as string,
       m.account_id as string,
     ]),
+  );
+  const alreadyOnThisItem = new Set(
+    (existingMaps ?? [])
+      .filter((m) => m.plaid_item_id === args.itemRowId)
+      .map((m) => m.plaid_account_id as string),
   );
   const mappedAccountIds = new Set(
     (existingMaps ?? []).map((m) => m.account_id as string),
@@ -755,6 +612,10 @@ export async function ensureLocalAccountsForItem(
   let nextSortOrder = Number(maxSort?.sort_order ?? -1) + 1;
 
   for (const account of plaidAccounts) {
+    if (alreadyOnThisItem.has(account.account_id)) {
+      result.linked += 1;
+      continue;
+    }
     const accountType = mapPlaidAccountType(account.type, account.subtype);
     const name = plaidAccountDisplayName(account, args.institutionName);
     let accountId = mapByPlaidId.get(account.account_id);
@@ -879,6 +740,7 @@ export async function ensureLocalAccountsForItem(
     mapByPlaidId.set(account.account_id, accountId);
     mappedAccountIds.add(accountId);
     result.linked += 1;
+    result.newlyLinked += 1;
   }
 
   if (result.linked === 0 && result.errors.length === 0) {
@@ -942,7 +804,7 @@ export async function syncAllActivePlaidItems(
   const errors: string[] = [];
   let runs = 0;
 
-  for (const item of items ?? []) {
+  await mapWithLimit(items ?? [], PARALLEL_ITEMS, async (item) => {
     runs += 1;
     const started = new Date().toISOString();
 
@@ -988,7 +850,7 @@ export async function syncAllActivePlaidItems(
         ...finished,
       });
     }
-  }
+  });
 
   return { runs, inserted, updated, removed, errors };
 }

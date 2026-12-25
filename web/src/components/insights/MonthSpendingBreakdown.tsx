@@ -176,12 +176,12 @@ export function MonthSpendingBreakdown({
   return (
     <div className="space-y-4">
       {dataset.accounts.length ? (
-        <div className="rounded-2xl border border-moss-500/30 bg-moss-500/10 px-3 py-3">
+        <div className="card-surface rounded-2xl p-4">
           <div className="mb-2 flex items-baseline justify-between gap-2">
-            <h3 className="text-[11px] font-bold uppercase tracking-[0.14em] text-moss-700 dark:text-moss-300">
+            <h3 className="text-sm font-semibold text-ink-700">
               Accounts
             </h3>
-            <p className="text-[11px] font-semibold text-ink-500">{accountsLabel}</p>
+            <p className="text-[13px] font-semibold text-ink-500">{accountsLabel}</p>
           </div>
           <div className="flex flex-wrap gap-2">
             {dataset.accounts.map((account) => {
@@ -195,7 +195,7 @@ export function MonthSpendingBreakdown({
                   className={`min-h-11 touch-manipulation rounded-xl px-3 py-1.5 text-xs font-bold transition ${
                     on
                       ? "bg-moss-500 text-sand-50"
-                      : "border border-moss-500/25 bg-sand-50 text-moss-800 hover:border-moss-500/40 dark:text-moss-200"
+                      : "border border-moss-500/25 bg-sand-50 text-ink-700"
                   }`}
                 >
                   {account.name}
@@ -207,7 +207,7 @@ export function MonthSpendingBreakdown({
             <button
               type="button"
               onClick={() => setAccountIds(dataset.accounts.map((a) => a.id))}
-              className="text-[11px] font-bold text-ink-600 underline-offset-2 hover:underline"
+              className="text-[13px] font-bold text-ink-600 underline-offset-2 hover:underline"
             >
               Select all
             </button>
@@ -215,13 +215,13 @@ export function MonthSpendingBreakdown({
               <button
                 type="button"
                 onClick={() => setAccountIds(checkingDefaults)}
-                className="text-[11px] font-bold text-ink-600 underline-offset-2 hover:underline"
+                className="text-[13px] font-bold text-ink-600 underline-offset-2 hover:underline"
               >
                 Checking only
               </button>
             ) : null}
           </div>
-          <p className="mt-2 text-[11px] font-semibold text-ink-500">
+          <p className="mt-2 text-[13px] font-semibold text-ink-500">
             Defaults to checking so transfers between accounts stay out of the totals.
           </p>
         </div>
@@ -230,7 +230,7 @@ export function MonthSpendingBreakdown({
       <div className="card-surface rounded-2xl p-4">
         <div className="mb-3 flex items-center justify-between gap-2">
           <div>
-            <h3 className="text-[11px] font-bold uppercase tracking-[0.14em] text-ink-500">
+            <h3 className="text-sm font-semibold text-ink-700">
               Months
             </h3>
             <p className="mt-1 text-sm font-semibold text-ink-800">{selectedLabel}</p>
@@ -274,7 +274,7 @@ export function MonthSpendingBreakdown({
                 onDoubleClick={() => selectOnly(month)}
                 className={`min-h-11 touch-manipulation rounded-xl px-2 py-2 text-sm font-bold transition disabled:cursor-not-allowed disabled:opacity-30 ${
                   on
-                    ? "bg-coral-500 text-sand-50"
+                    ? "bg-moss-500 text-sand-50"
                     : "border border-ink-900/10 bg-sand-50 text-ink-700 hover:border-ink-900/20"
                 }`}
               >
@@ -283,7 +283,7 @@ export function MonthSpendingBreakdown({
             );
           })}
         </div>
-        <p className="mt-2 text-[11px] font-semibold text-ink-500">
+        <p className="mt-2 text-[13px] font-semibold text-ink-500">
           Tap to select months. Double-tap a month to select only that one.
         </p>
         {selectedMonths.length > 0 ? (
@@ -503,7 +503,7 @@ function CategoryRow({
         />
         <span className="min-w-0 flex-1">
           <span className="block text-sm font-semibold text-ink-900">{row.name}</span>
-          <span className="block text-[11px] font-semibold text-ink-500">
+          <span className="block text-[13px] font-semibold text-ink-500">
             {row.groupName} · {row.share.toFixed(0)}%
           </span>
         </span>
