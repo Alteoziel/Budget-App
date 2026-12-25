@@ -653,14 +653,14 @@ async function swapSortOrder(options: {
 export async function createCategoryAction(formData: FormData) {
   const { supabase, user, budget } = await requireBudget("editor");
   const selectedGroupId = String(formData.get("group_id") ?? "").trim();
-  const groupName = String(formData.get("group_name") ?? "").trim() || "Everyday";
+  const typedGroup = String(formData.get("group_name") ?? "").trim();
   const categoryName = String(formData.get("category_name") ?? "").trim();
   if (!categoryName) {
     redirectWithError("/budget", "Category name is required.");
   }
 
   let groupId: string | null = null;
-  if (selectedGroupId) {
+  if (selectedGroupId && !typedGroup) {
     const owned = await supabase
       .from("category_groups")
       .select("id")
@@ -672,7 +672,7 @@ export async function createCategoryAction(formData: FormData) {
       redirectWithError("/budget", "Category group not found.");
     }
   } else {
-    groupId = await resolveCategoryGroupId(supabase, user.id, budget.id, groupName);
+    groupId = await resolveCategoryGroupId(supabase, user.id, budget.id, typedGroup || "Everyday");
   }
 
   if (!groupId) {
@@ -1157,15 +1157,14 @@ async function saveAssigned(options: {
   const { supabase, userId, budgetId, month, assigned, summary } = options;
   const ids = [...assigned.keys()];
   const failed = { ok: false, error: "That didn’t save, and nothing was changed. Try again." } as const;
-  const load = () =>
-    supabase
-      .from("category_months")
-      .select("*")
-      .eq("budget_id", budgetId)
-      .eq("month", month)
-      .in("category_id", ids);
-
-  const before = summary ? await load() : null;
+  const before = summary
+    ? await supabase
+        .from("category_months")
+        .select("*")
+        .eq("budget_id", budgetId)
+        .eq("month", month)
+        .in("category_id", ids)
+    : null;
   if (before?.error) return failed;
   const monthRow = await supabase
     .from("budget_months")
@@ -1186,7 +1185,6 @@ async function saveAssigned(options: {
   if (error) return failed;
 
   if (summary) {
-    const after = await load();
     const snapshot = { kind: "auto_assign", month, touched_category_ids: ids };
     await recordBudgetChange(supabase, {
       budgetId,
@@ -1196,7 +1194,7 @@ async function saveAssigned(options: {
       action: "update",
       summary,
       beforeSnapshot: { ...snapshot, category_months: before?.data ?? [] },
-      afterSnapshot: { ...snapshot, category_months: after.data ?? [] },
+      afterSnapshot: { ...snapshot, category_months: ids.map((id) => ({ category_id: id, assigned_cents: assigned.get(id)! })) },
     });
   }
   revalidatePath("/budget");

@@ -1,5 +1,6 @@
 "use client";
 
+import { unstable_rethrow } from "next/navigation";
 import { useMemo, useState, useTransition } from "react";
 import {
   useBeginLocalBudgetMutation,
@@ -86,7 +87,8 @@ export function CoverSheet({
         } else {
           setError(result.error);
         }
-      } catch {
+      } catch (error) {
+        unstable_rethrow(error);
         setError("That didn’t save. Check your connection and try again.");
       } finally {
         end();

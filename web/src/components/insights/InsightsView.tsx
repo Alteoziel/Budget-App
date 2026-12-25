@@ -233,7 +233,7 @@ export function InsightsView({ dataset }: { dataset: InsightsDataset }) {
           onClick={() =>
             setDetails({
               title: "Not counted",
-              note: "These aren’t spending or income. If a transfer here was real spending, give it a category in Transactions and it will count.",
+              note: "These aren’t spending or income. Paying a card isn’t counted because its purchases already are. If a transfer was really spending, give it a category in Transactions.",
               txns: leftOut,
               signed: true,
             })

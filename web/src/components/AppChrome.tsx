@@ -32,7 +32,9 @@ export async function AppChrome({ children }: { children: React.ReactNode }) {
         .from("transactions")
         .select("id", { count: "exact", head: true })
         .eq("budget_id", active.budget.id)
-        .is("category_id", null),
+        .is("category_id", null)
+        // Income belongs in Ready to assign, not in a category.
+        .lt("amount_cents", 0),
     ]);
     displayName = profile?.display_name?.trim() || "You";
     uncategorizedCount = uncategorizedRes.count ?? 0;

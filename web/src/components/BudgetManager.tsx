@@ -24,11 +24,13 @@ type FormAction = (formData: FormData) => void | Promise<void>;
 
 export function BudgetManager({
   month,
+  canEdit,
   editing,
   groups,
   readyToAssignCents,
 }: {
   month: string;
+  canEdit: boolean;
   /** Rename, move and delete instead of opening categories. */
   editing: boolean;
   groups: GroupBlock[];
@@ -129,6 +131,7 @@ export function BudgetManager({
           key={openRow.categoryId}
           row={openRow}
           month={month}
+          canEdit={canEdit}
           readyToAssignCents={readyToAssignCents}
           onClose={() => setOpenId(null)}
         />

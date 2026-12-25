@@ -18,6 +18,7 @@ type GroupBlock = {
 
 export function BudgetLiveView({
   month,
+  canEdit,
   liveMonth,
   groups,
   allGroups,
@@ -26,6 +27,7 @@ export function BudgetLiveView({
   error,
 }: {
   month: string;
+  canEdit: boolean;
   liveMonth: string;
   groups: GroupBlock[];
   allGroups: Array<{ id: string; name: string }>;
@@ -33,7 +35,9 @@ export function BudgetLiveView({
   readyToAssignCents: number;
   error?: string;
 }) {
-  const [editing, setEditing] = useState(false);
+  const [wantsEditing, setEditing] = useState(false);
+  const isEmpty = groups.every((group) => group.categories.length === 0);
+  const editing = canEdit && wantsEditing && groups.length > 0;
   const [flash, setFlash] = useState<{ id: number; message: string; tone: "error" | "success" } | null>(null);
   const isFutureMonth = month > liveMonth;
 
@@ -48,7 +52,7 @@ export function BudgetLiveView({
         />
       }
       actions={
-        groups.length > 0 ? (
+        canEdit && groups.length > 0 ? (
           <button
             type="button"
             aria-pressed={editing}
@@ -70,12 +74,13 @@ export function BudgetLiveView({
       {editing ? null : (
         <BudgetOverview
           month={month}
+          canEdit={canEdit}
           rows={rows}
           readyToAssignCents={readyToAssignCents}
           onMessage={(message, tone) => setFlash((last) => ({ id: (last?.id ?? 0) + 1, message, tone }))}
         />
       )}
-      {editing || groups.length === 0 ? (
+      {canEdit && (editing || isEmpty) ? (
         <section className="card-surface mb-4 rounded-2xl px-4 pb-4 pt-3">
           <h2 className="text-base font-bold text-ink-900">Add a category</h2>
           <AddCategoryForm groups={allGroups} />
@@ -85,8 +90,9 @@ export function BudgetLiveView({
         <div className="mt-4">
           <BudgetManager
             month={month}
+            canEdit={canEdit}
             editing={editing}
-            groups={groups}
+            groups={editing ? groups : groups.filter((group) => group.categories.length > 0)}
             readyToAssignCents={readyToAssignCents}
           />
         </div>

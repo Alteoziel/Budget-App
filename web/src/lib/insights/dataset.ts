@@ -42,11 +42,14 @@ export function buildInsightsDataset(
   const categoryIndex = new Map(categories.map((c, i) => [c.id, i]));
 
   // A category that mostly brings money in (“Paycheck”) is income. In any other
-  // category, money coming back is a refund.
-  const lifetime = new Array<number>(categories.length).fill(0);
+  // category, money coming back is a refund, however large.
+  const lifetime = categories.map(() => ({ cents: 0, inflows: 0, outflows: 0 }));
   for (const row of counted) {
     const c = row.category_id == null ? undefined : categoryIndex.get(row.category_id);
-    if (c != null) lifetime[c]! += row.amount_cents;
+    if (c == null) continue;
+    lifetime[c]!.cents += row.amount_cents;
+    if (row.amount_cents > 0) lifetime[c]!.inflows += 1;
+    else lifetime[c]!.outflows += 1;
   }
 
   const payees: string[] = [];
@@ -67,7 +70,10 @@ export function buildInsightsDataset(
     months,
     partialFrom,
     accounts: accounts.map((a) => a.name),
-    categories: categories.map((c, i) => ({ name: c.name, income: lifetime[i]! > 0 })),
+    categories: categories.map((c, i) => {
+      const { cents, inflows, outflows } = lifetime[i]!;
+      return { name: c.name, income: cents > 0 && inflows > outflows };
+    }),
     payees,
     rows: [],
     leftOut: [],

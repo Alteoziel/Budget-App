@@ -46,6 +46,8 @@ const MOVES_ACCOUNT = /^money exchanges$/i;
 const YNAB_TOTAL = /^YNAB Reflect (income|expense)$/;
 const CORRECTION = /^(balance adjustment|(manual )?starting balance|opening balance|reconciliation balance adjustment)$/i;
 const TRANSFER_WORDS = /\b(transfer|xfer|trnsfr|auto ?pay|e-?pay|credit card|crd|card (payment|pymt|pmt))\b/i;
+/** Money from other people, which their apps like to call a “transfer”. */
+const PERSON_APP = /\b(venmo|paypal|cash ?app|zelle)\b/i;
 /** Says nothing except that money moved. */
 const ONLY_TRANSFER = /^(internal|online|mobile|ach|external)?\s*transfer\b(\s*(to|from|:).*)?$/i;
 const CARD_PAYMENT = /\b(payment|pymt|pmt|thank you|auto ?pay)\b/i;
@@ -119,7 +121,12 @@ export function findReconnectCopies(rows: LedgerRow[]): Set<string> {
   return copies;
 }
 
-/** Both halves of money moving between two of the family's own accounts. */
+/**
+ * Both halves of money moving between two of the family's own accounts.
+ *
+ * Something sorted into a category counts, with one exception: paying a linked
+ * card never does, because the purchases on the card already do.
+ */
 export function findTransfers(rows: LedgerRow[], accounts: LedgerAccount[]): Set<string> {
   const isCard = new Map(accounts.map((a) => [a.id, a.account_type === "credit"]));
   const found = new Set<string>();
@@ -133,6 +140,8 @@ export function findTransfers(rows: LedgerRow[], accounts: LedgerAccount[]): Set
 
   for (const out of rows) {
     if (out.amount_cents >= 0) continue;
+    const outSays = TRANSFER_WORDS.test(payeeOf(out));
+    if (out.category_id && !outSays) continue;
     let best: LedgerRow | null = null;
     let bestGap = PAIR_DAYS + 1;
     for (const into of arrivals.get(-out.amount_cents) ?? []) {
@@ -140,18 +149,17 @@ export function findTransfers(rows: LedgerRow[], accounts: LedgerAccount[]): Set
       const gap = Math.abs(day(into.occurred_on) - day(out.occurred_on));
       if (gap >= bestGap) continue;
       const cardArrival = isCard.get(into.account_id) === true;
-      const says =
-        TRANSFER_WORDS.test(payeeOf(out)) ||
-        TRANSFER_WORDS.test(payeeOf(into)) ||
+      const intoSays =
+        (TRANSFER_WORDS.test(payeeOf(into)) && !PERSON_APP.test(payeeOf(into))) ||
         (cardArrival && CARD_PAYMENT.test(payeeOf(into)));
-      const unsortedCardPayment = cardArrival && !out.category_id && !into.category_id;
-      if (!says && !unsortedCardPayment) continue;
+      if (into.category_id && !intoSays) continue;
+      if (!outSays && !intoSays && !cardArrival) continue;
       best = into;
       bestGap = gap;
     }
     if (best) {
-      found.add(out.id);
       found.add(best.id);
+      if (!out.category_id || isCard.get(best.account_id)) found.add(out.id);
     }
   }
 
@@ -194,34 +202,43 @@ export function cleanLedger(rows: LedgerRow[], accounts: LedgerAccount[]): Clean
   const copies = findReconnectCopies(kept);
   kept = drop(kept, (row) => (copies.has(row.id) ? "copy" : null));
 
-  // Itemised history (bank or YNAB register) beats YNAB's monthly totals, but
-  // only from the first month it covers in full.
-  const itemised = kept
-    .filter((row) => isBankRow(row) || (row.import_batch_id && !isYnabTotal(row)))
-    .map((row) => row.occurred_on)
-    .sort();
-  const firstItemised = itemised[0] ?? null;
-  const ynabMonths = new Set(kept.filter(isYnabTotal).map((row) => row.occurred_on.slice(0, 7)));
-  const startsMidMonth = firstItemised != null && Number(firstItemised.slice(8, 10)) > 3;
-  const ynabCounts = (month: string) => {
-    if (!ynabMonths.has(month)) return false;
-    if (!firstItemised) return true;
-    const firstMonth = firstItemised.slice(0, 7);
-    return month < firstMonth || (month === firstMonth && startsMidMonth);
-  };
-  kept = drop(kept, (row) =>
-    isYnabTotal(row) !== ynabCounts(row.occurred_on.slice(0, 7)) ? "overlap" : null,
-  );
-
   const transfers = findTransfers(kept.filter((row) => !isYnabTotal(row)), accounts);
   kept = drop(kept, (row) => (transfers.has(row.id) ? "transfer" : null));
 
-  const firstCounted = kept.map((row) => row.occurred_on).sort()[0];
+  // Itemised history (bank or YNAB register) beats YNAB's monthly totals, but
+  // only for months where it holds a fair share of the spending. A single early
+  // row from one account must not replace a whole month.
+  const isItemised = (row: LedgerRow) =>
+    !isYnabTotal(row) && (isBankRow(row) || row.import_batch_id != null);
+  const monthOf = (row: LedgerRow) => row.occurred_on.slice(0, 7);
+  const itemisedSpent = new Map<string, number>();
+  const ynabSpent = new Map<string, number>();
+  let firstSpending: string | null = null;
+  for (const row of kept) {
+    const ynab = isYnabTotal(row);
+    if (!ynab && !isItemised(row)) continue;
+    const spent = Math.max(0, -row.amount_cents);
+    const sums = ynab ? ynabSpent : itemisedSpent;
+    sums.set(monthOf(row), (sums.get(monthOf(row)) ?? 0) + spent);
+  }
+  const covered = (month: string) =>
+    (itemisedSpent.get(month) ?? 0) > 0 &&
+    (itemisedSpent.get(month) ?? 0) >= (ynabSpent.get(month) ?? 0) / 2;
+  for (const row of kept) {
+    if (!isItemised(row) || row.amount_cents >= 0 || !covered(monthOf(row))) continue;
+    if (!firstSpending || row.occurred_on < firstSpending) firstSpending = row.occurred_on;
+  }
+  const startsMidMonth = firstSpending != null && Number(firstSpending.slice(8, 10)) > 3;
+  const ynabMonths = new Set(
+    [...ynabSpent.keys()].filter(
+      (month) => !covered(month) || (startsMidMonth && month === firstSpending!.slice(0, 7)),
+    ),
+  );
+  kept = drop(kept, (row) => (isYnabTotal(row) !== ynabMonths.has(monthOf(row)) ? "overlap" : null));
+
   const partialFrom =
-    startsMidMonth &&
-    firstCounted?.slice(0, 7) === firstItemised.slice(0, 7) &&
-    !ynabCounts(firstItemised.slice(0, 7))
-      ? firstItemised
+    firstSpending && startsMidMonth && !ynabMonths.has(firstSpending.slice(0, 7))
+      ? firstSpending
       : null;
   return { counted: kept, leftOut, partialFrom };
 }

@@ -75,6 +75,30 @@ assert.equal(
 assert.equal(month([row("chk", "2026-09-02", -50, { payee: "Transfer" }), row("chk", "2026-09-02", -1)], "2026-09").spentCents, 100);
 assert.equal(month([row("chk", "2026-09-02", -50, { payee: "Transfer", category_id: "food" })], "2026-09").spentCents, 5000);
 
+// A categorised purchase isn't cancelled by a friend paying the same amount back.
+assert.deepEqual(
+  month([row("card", "2026-09-02", -60, { category_id: "food", payee: "Olive Garden" }), row("chk", "2026-09-04", 60, { payee: "Venmo transfer" })], "2026-09"),
+  { month: "2026-09", spentCents: 6000, incomeCents: 6000 },
+);
+// A categorised transfer counts as spending, and its other half isn't income.
+assert.deepEqual(
+  month([row("chk", "2026-09-02", -500, { category_id: "food", payee: "Transfer to savings" }), row("sav", "2026-09-02", 500, { payee: "Transfer from checking" })], "2026-09"),
+  { month: "2026-09", spentCents: 50000, incomeCents: 0 },
+);
+// Paying a linked card never counts, even when someone filed it.
+assert.equal(
+  month([row("chk", "2026-09-02", -500, { category_id: "food", payee: "CARD AUTOPAY" }), row("card", "2026-09-02", 500, { payee: "Payment" })], "2026-09").spentCents,
+  0,
+);
+// One big reimbursement doesn't turn a spending category into income.
+assert.deepEqual(
+  monthTotals(build([
+    row("chk", "2026-07-02", -300, { category_id: "food" }), row("chk", "2026-08-02", -150, { category_id: "food" }),
+    row("chk", "2026-09-02", 460, { category_id: "food", payee: "Insurance" }),
+  ])).map((m) => [m.spentCents, m.incomeCents]),
+  [[30000, 0], [15000, 0], [-46000, 0]],
+);
+
 // Refunds reduce spending; a paycheck category is income.
 {
   const data = build([
@@ -108,6 +132,15 @@ assert.deepEqual(
   ];
   assert.deepEqual(monthTotals(build(rows, "2026-07")).map((m) => m.spentCents), [40000, 50000, 61000]);
   assert.equal(cleanLedger(rows, accounts).partialFrom, null);
+}
+// One stray early row doesn't wipe out months of YNAB totals.
+{
+  const rows = [
+    ...["01", "02", "03"].map((m) => ynab(`2026-${m}-01`, -4000, "food")),
+    row("sav", "2026-01-02", 1, { payee: "Interest" }), row("chk", "2026-01-05", -3),
+    row("chk", "2026-04-01", -3900, { category_id: "food" }),
+  ];
+  assert.deepEqual(monthTotals(build(rows, "2026-04")).map((m) => m.spentCents), [400000, 400000, 400000, 390000]);
 }
 // Without YNAB totals the first month is flagged as incomplete.
 {

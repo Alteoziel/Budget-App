@@ -1,5 +1,6 @@
 "use client";
 
+import { unstable_rethrow } from "next/navigation";
 import { useState, useTransition } from "react";
 import {
   useBeginLocalBudgetMutation,
@@ -13,11 +14,13 @@ import type { BudgetRow } from "@/lib/types";
 
 export function BudgetOverview({
   month,
+  canEdit,
   rows,
   readyToAssignCents,
   onMessage,
 }: {
   month: string;
+  canEdit: boolean;
   rows: BudgetRow[];
   readyToAssignCents: number;
   onMessage: (message: string, tone: "error" | "success") => void;
@@ -37,7 +40,8 @@ export function BudgetOverview({
         const result = await autoAssignAction(month);
         if (result.ok) notifyChange();
         onMessage(result.ok ? (result.message ?? "Assigned.") : result.error, result.ok ? "success" : "error");
-      } catch {
+      } catch (error) {
+        unstable_rethrow(error);
         onMessage("That didn’t save. Check your connection and try again.", "error");
       } finally {
         end();
@@ -66,7 +70,7 @@ export function BudgetOverview({
             <Money cents={overAssigned ? -readyToAssignCents : readyToAssignCents} className="text-inherit" />
           </p>
         </div>
-        {readyToAssignCents > 0 ? (
+        {canEdit && readyToAssignCents > 0 ? (
           <button
             type="button"
             onClick={assign}
@@ -92,7 +96,7 @@ export function BudgetOverview({
               </>
             )}
           </p>
-          {coverButton}
+          {canEdit ? coverButton : null}
         </section>
       ) : null}
 

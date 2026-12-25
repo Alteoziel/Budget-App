@@ -314,6 +314,14 @@ async function restoreCategoryDelete(
   }
 }
 
+/** What a category should hold once a change from before to after is undone. */
+export function undoneAmount(before: number, after: number, current: number): number {
+  const target = current - (after - before);
+  return after >= before
+    ? Math.max(target, Math.min(before, current))
+    : Math.min(target, Math.max(before, current));
+}
+
 async function restoreAssignmentUpdate(
   supabase: AnyClient,
   budgetId: string,
@@ -344,17 +352,20 @@ async function restoreAssignmentUpdate(
   if (current.error) throw new Error(current.error.message);
 
   // Take back the difference rather than restoring the old amount, so anything
-  // assigned since then stays.
+  // assigned since then stays. Money already moved back by hand isn't moved twice.
   const updatedAt = new Date().toISOString();
   const rows = (current.data ?? []).map((row) => {
     const id = String(row.category_id);
-    const added = (afterCents.get(id) ?? 0) - (beforeCents.get(id) ?? 0);
     return {
       user_id: row.user_id,
       budget_id: budgetId,
       category_id: id,
       month,
-      assigned_cents: Number(row.assigned_cents) - added,
+      assigned_cents: undoneAmount(
+        beforeCents.get(id) ?? 0,
+        afterCents.get(id) ?? 0,
+        Number(row.assigned_cents),
+      ),
       updated_at: updatedAt,
     };
   });
@@ -415,6 +426,29 @@ export async function restoreBudgetChange(
     throw new Error("This change is older than 7 days and can no longer be undone.");
   }
 
+  // Claim it first, so two people (or a double tap) can't undo it twice.
+  const mark = (restoredAt: string | null) =>
+    supabase
+      .from("budget_change_log")
+      .update({ restored_at: restoredAt })
+      .eq("budget_id", budgetId)
+      .eq("id", entry.id);
+  const claim = await mark(new Date().toISOString()).is("restored_at", null).select("id");
+  if (claim.error) throw new Error("Could not undo that change. Try again.");
+  if (!claim.data?.length) throw new Error("This change was already undone.");
+  try {
+    await applyRestore(supabase, budgetId, entry);
+  } catch (error) {
+    await mark(null);
+    throw error;
+  }
+}
+
+async function applyRestore(
+  supabase: AnyClient,
+  budgetId: string,
+  entry: BudgetChangeLogRow,
+): Promise<void> {
   const before = entry.before_snapshot ?? {};
 
   if (entry.action === "update") {
@@ -439,20 +473,8 @@ export async function restoreBudgetChange(
       if (!row.id) throw new Error("Category snapshot missing.");
       const { error } = await supabase
         .from("categories")
-        .update({
-          name: row.name,
-          group_id: row.group_id,
-          sort_order: row.sort_order,
-          hidden: row.hidden,
-          assign_percent: row.assign_percent,
-          assign_mode: row.assign_mode,
-          assign_fixed_cents: row.assign_fixed_cents,
-          goal_cents: row.goal_cents,
-          goal_name: row.goal_name,
-          goal_frequency: row.goal_frequency,
-          goal_note: row.goal_note,
-          goal_due_on: row.goal_due_on ?? null,
-        })
+        // Renames are the only category edits recorded, so leave goals and rules alone.
+        .update({ name: row.name })
         .eq("budget_id", budgetId)
         .eq("id", String(row.id));
       if (error) throw new Error(error.message);
@@ -506,14 +528,5 @@ export async function restoreBudgetChange(
     } else {
       throw new Error("Unsupported change type.");
     }
-  }
-
-  const { error: markError } = await supabase
-    .from("budget_change_log")
-    .update({ restored_at: new Date().toISOString() })
-    .eq("budget_id", budgetId)
-    .eq("id", entry.id);
-  if (markError && !missingTable(markError)) {
-    throw new Error(markError.message);
   }
 }

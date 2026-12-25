@@ -3,6 +3,7 @@ import { BudgetCalendarPicker } from "@/components/BudgetCalendarPicker";
 import { BudgetLiveView } from "@/components/BudgetLiveView";
 import { BudgetSnapshotPanel } from "@/components/BudgetSnapshotPanel";
 import { FlashError } from "@/components/FlashError";
+import { requireBudget, roleAtLeast } from "@/lib/budget-context";
 import { getBudgetRows, getBudgetSnapshot } from "@/lib/budget-data";
 import {
   currentBudgetMonth,
@@ -142,11 +143,17 @@ export default async function BudgetPage({
       });
     }
   }
-  const groups = [...groupMap.values()];
+  // Groups without categories still need a way to be renamed or removed.
+  const groups = allGroups.map(
+    (group) =>
+      groupMap.get(group.id) ?? { groupId: group.id, groupName: group.name, categories: [] },
+  );
+  const { role } = await requireBudget("viewer");
 
   return (
     <BudgetLiveView
       month={month}
+      canEdit={roleAtLeast(role, "editor")}
       liveMonth={liveMonth}
       groups={groups}
       allGroups={allGroups}

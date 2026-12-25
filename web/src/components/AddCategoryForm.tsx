@@ -1,24 +1,30 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { PendingSubmitButton } from "@/components/PendingSubmitButton";
 import { createCategoryAction } from "@/lib/actions";
 
 const field =
   "mt-1 min-h-11 w-full rounded-lg border border-ink-900/15 bg-white px-3 text-base text-ink-900 outline-none ring-moss-400 focus:ring-2";
 
-export function AddCategoryForm({ groups }: { groups: Array<{ id: string; name: string }> }) {
-  const formRef = useRef<HTMLFormElement>(null);
+type Props = { groups: Array<{ id: string; name: string }> };
+
+export function AddCategoryForm({ groups }: Props) {
+  // A fresh form after each one added, so what shows is always what is sent.
+  const [added, setAdded] = useState(0);
+  return <Fields key={added} groups={groups} onAdded={() => setAdded((count) => count + 1)} />;
+}
+
+function Fields({ groups, onAdded }: Props & { onAdded: () => void }) {
   const [chosen, setChosen] = useState(groups[0]?.id ?? "");
   // Empty means “a new group”. A deleted group falls back to the first one.
   const groupId = chosen === "" || groups.some((group) => group.id === chosen) ? chosen : (groups[0]?.id ?? "");
 
   return (
     <form
-      ref={formRef}
       action={async (formData) => {
         await createCategoryAction(formData);
-        formRef.current?.reset();
+        onAdded();
       }}
       className="mt-2 space-y-3"
     >

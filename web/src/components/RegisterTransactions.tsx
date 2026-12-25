@@ -92,8 +92,12 @@ export function RegisterTransactions({
 
   const categoryName = useMemo(() => {
     const map = new Map(categories.map((c) => [c.id, c.name]));
-    return (categoryId: string | null) =>
-      categoryId ? (map.get(categoryId) ?? "Category") : "Needs a category";
+    return (categoryId: string | null, amountCents: number) =>
+      categoryId
+        ? (map.get(categoryId) ?? "Category")
+        : amountCents > 0
+          ? "Ready to assign"
+          : "Needs a category";
   }, [categories]);
 
   const filtered = useMemo(() => {
@@ -105,7 +109,7 @@ export function RegisterTransactions({
         if (!haystack.includes(needle)) return false;
       }
       if (categoryFilter === "uncategorized") {
-        if (txn.category_id) return false;
+        if (txn.category_id || txn.amount_cents > 0) return false;
       } else if (categoryFilter !== "all" && txn.category_id !== categoryFilter) {
         return false;
       }
@@ -252,7 +256,7 @@ export function RegisterTransactions({
                   className="mt-1 min-h-11 w-full rounded-xl border border-ink-900/10 bg-white px-3 py-2 text-base outline-none ring-moss-400 focus:ring-2"
                 >
                   <option value="all">All categories</option>
-                  <option value="uncategorized">Uncategorized</option>
+                  <option value="uncategorized">Needs a category</option>
                   {categories.map((category) => (
                     <option key={category.id} value={category.id}>
                       {category.groupName}: {category.name}
@@ -627,8 +631,8 @@ export function RegisterTransactions({
                           {txn.payee || "Untitled"}
                         </span>
                         <span className="block truncate text-[13px] text-ink-500">
-                          <span className={txn.category_id ? "" : "font-semibold text-coral-600"}>
-                            {categoryName(txn.category_id)}
+                          <span className={txn.category_id || txn.amount_cents > 0 ? "" : "font-semibold text-coral-600"}>
+                            {categoryName(txn.category_id, txn.amount_cents)}
                           </span>
                           {showAccountName ? ` · ${accountName(txn.account_id)}` : ""}
                           {!txn.cleared ? " · Pending" : ""}

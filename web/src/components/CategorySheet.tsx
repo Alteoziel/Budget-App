@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { unstable_rethrow } from "next/navigation";
 import { useOptimistic, useRef, useState, useTransition } from "react";
 import {
   useAnnounceEditing,
@@ -22,8 +23,7 @@ import type { BudgetRow, GoalFrequency } from "@/lib/types";
 
 const field =
   "min-h-11 w-full rounded-lg border border-ink-900/15 bg-white px-3 text-base text-ink-900 outline-none ring-moss-400 focus:ring-2";
-const primary =
-  "min-h-11 rounded-lg bg-moss-500 px-4 text-sm font-semibold text-sand-50 disabled:opacity-60";
+const primary = "min-h-11 rounded-lg bg-moss-500 px-4 text-sm font-semibold text-sand-50 disabled:opacity-60";
 const secondary =
   "min-h-11 rounded-lg border border-ink-900/15 bg-white px-4 text-sm font-semibold text-ink-800 disabled:opacity-60";
 const dollars = (cents: number) => (cents / 100).toFixed(2);
@@ -34,11 +34,13 @@ type Result = { ok: boolean; error?: string };
 export function CategorySheet({
   row,
   month,
+  canEdit,
   readyToAssignCents,
   onClose,
 }: {
   row: BudgetRow;
   month: string;
+  canEdit: boolean;
   readyToAssignCents: number;
   onClose: () => void;
 }) {
@@ -73,7 +75,8 @@ export function CategorySheet({
         } else {
           setError(result.error ?? "That didn’t save. Try again.");
         }
-      } catch {
+      } catch (error) {
+        unstable_rethrow(error);
         setError("That didn’t save. Check your connection and try again.");
       } finally {
         end();
@@ -106,7 +109,10 @@ export function CategorySheet({
       ? { cents: -row.availableCents, label: "to stop overspending" }
       : goalGap > 0
         ? plan && row.goalFrequency !== "once"
-          ? { cents: plan.perPeriodCents, label: `this ${frequencyPeriodLabel(row.goalFrequency)} for your goal` }
+          ? {
+              cents: plan.perPeriodCents,
+              label: `this ${frequencyPeriodLabel(row.goalFrequency)} for your goal`,
+            }
           : { cents: goalGap, label: "to reach your goal" }
         : null;
 
@@ -116,7 +122,9 @@ export function CategorySheet({
       onClose={onClose}
       subtitle={
         <>
-          <span className={row.availableCents < 0 ? "font-semibold text-coral-600" : "font-semibold text-ink-900"}>
+          <span
+            className={row.availableCents < 0 ? "font-semibold text-coral-600" : "font-semibold text-ink-900"}
+          >
             {formatCents(Math.abs(row.availableCents))} {row.availableCents < 0 ? "overspent" : "left"}
           </span>
           {" · "}
@@ -124,103 +132,117 @@ export function CategorySheet({
         </>
       }
     >
-      <form
-        className="pt-1"
-        onSubmit={(event) => {
-          event.preventDefault();
-          change("add");
-        }}
-      >
-        <label className="block text-sm text-ink-600" htmlFor="category-amount">
-          Amount
-        </label>
-        <div className="mt-1 flex gap-2">
-          <input
-            id="category-amount"
-            ref={amountRef}
-            inputMode="decimal"
-            autoComplete="off"
-            placeholder="0.00"
-            value={amount}
-            onChange={(event) => setAmount(event.target.value)}
-            className={`${field} min-w-0 flex-1`}
-          />
-          <button type="submit" disabled={busy != null} className={primary}>
-            {busy === "add" ? "Adding…" : "Add"}
-          </button>
-          <button type="button" disabled={busy != null} onClick={() => change("take")} className={secondary}>
-            {busy === "take" ? "Taking…" : "Take out"}
-          </button>
-        </div>
-        <p className="mt-1 text-[13px] text-ink-600">
-          {formatCents(readyToAssignCents)} ready to assign
-          {suggestion && suggestion.cents > 0 ? (
-            <>
-              {" · "}
-              <button
-                type="button"
-                onClick={() => {
-                  setAmount(dollars(suggestion.cents));
-                  amountRef.current?.focus();
-                }}
-                className="min-h-9 font-semibold text-moss-600"
-              >
-                Use {formatCents(suggestion.cents)} {suggestion.label}
-              </button>
-            </>
-          ) : null}
-        </p>
-      </form>
+      {canEdit ? (
+        <form
+          className="pt-1"
+          onSubmit={(event) => {
+            event.preventDefault();
+            change("add");
+          }}
+        >
+          <label className="block text-sm text-ink-600" htmlFor="category-amount">
+            Amount
+          </label>
+          <div className="mt-1 flex gap-2">
+            <input
+              id="category-amount"
+              ref={amountRef}
+              inputMode="decimal"
+              autoComplete="off"
+              placeholder="0.00"
+              value={amount}
+              onChange={(event) => setAmount(event.target.value)}
+              className={`${field} min-w-0 flex-1`}
+            />
+            <button type="submit" disabled={busy != null} className={primary}>
+              {busy === "add" ? "Adding…" : "Add"}
+            </button>
+            <button
+              type="button"
+              disabled={busy != null}
+              onClick={() => change("take")}
+              className={secondary}
+            >
+              {busy === "take" ? "Taking…" : "Take out"}
+            </button>
+          </div>
+          <p className="mt-1 text-[13px] text-ink-600">
+            {formatCents(readyToAssignCents)} ready to assign
+            {suggestion && suggestion.cents > 0 ? (
+              <>
+                {" · "}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAmount(dollars(suggestion.cents));
+                    amountRef.current?.focus();
+                  }}
+                  className="min-h-9 font-semibold text-moss-600"
+                >
+                  Use {formatCents(suggestion.cents)} {suggestion.label}
+                </button>
+              </>
+            ) : null}
+          </p>
+        </form>
+      ) : null}
 
       {error ? (
-        <p role="alert" className="mt-2 rounded-lg bg-coral-500/15 px-3 py-2 text-sm font-semibold text-coral-600">
+        <p
+          role="alert"
+          className="mt-2 rounded-lg bg-coral-500/15 px-3 py-2 text-sm font-semibold text-coral-600"
+        >
           {error}
         </p>
       ) : null}
 
       <div className="mt-2 divide-y divide-ink-900/10 border-t border-ink-900/10">
-        <Setting
-          label="Goal"
-          value={
-            row.goalCents == null
-              ? "None"
-              : `${formatCents(row.goalCents)}${row.goalDueOn ? ` by ${formatBudgetDate(row.goalDueOn)}` : ""}`
-          }
-          open={editing === "goal"}
-          onToggle={() => setEditing(editing === "goal" ? null : "goal")}
-        >
-          <GoalForm row={row} busy={busy} run={run} done={() => setEditing(null)} />
-        </Setting>
-        <Setting
-          label="Assign for me"
-          value={describeRule(assignRule(row))}
-          open={editing === "rule"}
-          onToggle={() => setEditing(editing === "rule" ? null : "rule")}
-        >
-          <RuleForm row={row} busy={busy} run={run} done={() => setEditing(null)} />
-        </Setting>
-        <label className="flex min-h-12 cursor-pointer items-center justify-between gap-3 py-2 text-sm">
-          <span>
-            <span className="block font-semibold text-ink-900">Protect this money</span>
-            <span className="block text-[13px] text-ink-600">“Cover it” won’t take from here</span>
-          </span>
-          <input
-            type="checkbox"
-            checked={isProtected}
-            onChange={(event) => {
-              const next = event.target.checked;
-              run(
-                "protect",
-                () => {
-                  showProtected(next);
-                  return setCategoryProtectedAction(row.categoryId, next);
-                },
-                () => {},
-              );
-            }}
-            className="size-5 shrink-0 accent-moss-500"
-          />
-        </label>
+        {canEdit ? (
+          <>
+            <Setting
+              label="Goal"
+              value={
+                row.goalCents == null
+                  ? "None"
+                  : `${formatCents(row.goalCents)}${row.goalDueOn ? ` by ${formatBudgetDate(row.goalDueOn)}` : ""}`
+              }
+              open={editing === "goal"}
+              onToggle={() => setEditing(editing === "goal" ? null : "goal")}
+            >
+              <GoalForm row={row} busy={busy} run={run} done={() => setEditing(null)} />
+            </Setting>
+            <Setting
+              label="Assign for me"
+              value={describeRule(assignRule(row))}
+              open={editing === "rule"}
+              onToggle={() => setEditing(editing === "rule" ? null : "rule")}
+            >
+              <RuleForm row={row} busy={busy} run={run} done={() => setEditing(null)} />
+            </Setting>
+            <label className="flex min-h-12 cursor-pointer items-center justify-between gap-3 py-2 text-sm">
+              <span>
+                <span className="block font-semibold text-ink-900">Protect this money</span>
+                <span className="block text-[13px] text-ink-600">“Cover it” won’t take from here</span>
+              </span>
+              <input
+                type="checkbox"
+                checked={isProtected}
+                onChange={(event) => {
+                  const next = event.target.checked;
+                  run(
+                    "protect",
+                    () => {
+                      showProtected(next);
+                      return setCategoryProtectedAction(row.categoryId, next);
+                    },
+                    () => {},
+                  );
+                }}
+                className="size-5 shrink-0 accent-moss-500"
+              />
+            </label>
+          </>
+        ) : null}
         <Link
           href={`/transactions?category=${encodeURIComponent(row.categoryId)}`}
           prefetch={false}
@@ -373,7 +395,12 @@ function GoalForm({ row, busy, run, done }: FormProps) {
       ) : null}
       <label className="block text-[13px] text-ink-600">
         Note (optional)
-        <input value={note} maxLength={500} onChange={(event) => setNote(event.target.value)} className={`mt-1 ${field}`} />
+        <input
+          value={note}
+          maxLength={500}
+          onChange={(event) => setNote(event.target.value)}
+          className={`mt-1 ${field}`}
+        />
       </label>
       <div className="flex gap-2">
         <button type="submit" disabled={busy != null} className={`${primary} flex-1`}>
@@ -434,7 +461,9 @@ function RuleForm({ row, busy, run, done }: FormProps) {
           <option value="none">Nothing</option>
           <option value="fixed">The same amount</option>
           <option value="share">A share of the money</option>
-          {row.goalCents != null || kind === "goal" ? <option value="goal">Enough to fill its goal</option> : null}
+          {row.goalCents != null || kind === "goal" ? (
+            <option value="goal">Enough to fill its goal</option>
+          ) : null}
         </select>
       </label>
       {kind !== "none" ? (
