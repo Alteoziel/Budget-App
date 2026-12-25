@@ -11,7 +11,6 @@ import {
   updateTransactionAction,
 } from "@/lib/actions";
 import { formatCents } from "@/lib/money";
-import { isIgnoredTxn } from "@/lib/transactions-ignored";
 import type { Transaction } from "@/lib/types";
 
 type CategoryOption = { id: string; name: string; groupName: string };
@@ -442,7 +441,7 @@ export function RegisterTransactions({
           const direction = txn.amount_cents >= 0 ? "inflow" : "outflow";
           const amountAbs = (Math.abs(txn.amount_cents) / 100).toFixed(2);
           const rowAccountId = txn.account_id;
-          const ignored = isIgnoredTxn(txn);
+          const ignored = txn.ignored === true;
 
           return (
             <li key={txn.id}>

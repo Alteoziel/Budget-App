@@ -137,26 +137,6 @@ export function computeReadyToAssignCents(input: {
   );
 }
 
-/** Budget URL that keeps a non-current month selected via `?as=`. */
-export function budgetPagePath(options?: {
-  month?: string | null;
-  error?: string;
-  assigned?: string | number;
-}): string {
-  const params = new URLSearchParams();
-  const live = currentBudgetMonth();
-  const month = options?.month;
-  if (month && isBudgetMonth(month) && month !== live) {
-    params.set("as", month);
-  }
-  if (options?.error) params.set("error", options.error);
-  if (options?.assigned != null && options.assigned !== "") {
-    params.set("assigned", String(options.assigned));
-  }
-  const query = params.toString();
-  return query ? `/budget?${query}` : "/budget";
-}
-
 /** YYYY-MM containing an ISO date. */
 export function budgetMonthFromDate(date: string): string | null {
   if (!isValidIsoDate(date)) return null;

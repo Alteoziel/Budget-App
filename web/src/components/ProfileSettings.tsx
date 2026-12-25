@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { fieldClass, primaryClass, secondaryClass } from "@/components/SettingsUi";
 import {
   requestPasswordResetAction,
   updateDisplayNameAction,
@@ -21,55 +22,34 @@ export function ProfileSettings({
   const [passPending, startPass] = useTransition();
 
   return (
-    <div className="space-y-6">
-      <div>
-        <p className="text-xs font-semibold uppercase tracking-wide text-ink-600">Email</p>
-        <p className="mt-1 text-sm font-semibold text-ink-900">{email || "—"}</p>
-      </div>
-
+    <div className="space-y-4">
       <form
-        className="space-y-3"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const fd = new FormData(e.currentTarget);
+        onSubmit={(event) => {
+          event.preventDefault();
+          const formData = new FormData(event.currentTarget);
           setNameMsg(null);
           setNameErr(null);
           startName(async () => {
-            const result = await updateDisplayNameAction(fd);
+            const result = await updateDisplayNameAction(formData);
             if (result.ok) setNameMsg(result.message);
             else setNameErr(result.error);
           });
         }}
       >
-        <label className="block text-sm font-semibold text-ink-700">
-          Display name
-          <input
-            name="display_name"
-            defaultValue={displayName}
-            required
-            maxLength={80}
-            className="mt-1 min-h-11 w-full touch-manipulation rounded-xl border border-ink-900/10 bg-white px-3 py-2 text-sm outline-none ring-moss-400 focus:ring-2"
-          />
+        <label className="block text-sm text-ink-600" htmlFor="display-name">
+          Your name
         </label>
-        <button
-          type="submit"
-          disabled={namePending}
-          className="min-h-11 touch-manipulation rounded-xl bg-moss-500 px-4 py-2 text-sm font-bold text-sand-50 disabled:opacity-60"
-        >
-          {namePending ? "Saving…" : "Save name"}
-        </button>
-        {nameMsg ? <p className="text-xs font-semibold text-moss-500">{nameMsg}</p> : null}
-        {nameErr ? <p className="text-xs font-semibold text-coral-500">{nameErr}</p> : null}
+        <div className="mt-1 flex gap-2">
+          <input id="display-name" name="display_name" defaultValue={displayName} required maxLength={80} className={fieldClass} />
+          <button type="submit" disabled={namePending} className={`shrink-0 ${primaryClass}`}>
+            {namePending ? "Saving…" : "Save"}
+          </button>
+        </div>
+        {nameMsg ? <p className="mt-1 text-sm text-moss-600">{nameMsg}</p> : null}
+        {nameErr ? <p className="mt-1 text-sm font-semibold text-coral-600">{nameErr}</p> : null}
       </form>
 
-      <div className="space-y-3 border-t border-ink-900/5 pt-4">
-        <h3 className="text-sm font-bold text-ink-900">Change password</h3>
-        <p className="text-sm text-ink-600">
-          For security, we email a confirmation link to{" "}
-          <span className="font-semibold text-ink-800">{email || "your address"}</span>
-          . Open that link to choose a new password — you can’t change it
-          directly in the app.
-        </p>
+      <div className="border-t border-ink-900/10 pt-3">
         <button
           type="button"
           disabled={passPending || !email}
@@ -82,12 +62,13 @@ export function ProfileSettings({
               else setPassErr(result.error);
             });
           }}
-          className="min-h-11 touch-manipulation rounded-xl bg-ink-900 px-4 py-2 text-sm font-bold text-sand-50 disabled:opacity-60"
+          className={secondaryClass}
         >
-          {passPending ? "Sending…" : "Email me a confirmation link"}
+          {passPending ? "Sending…" : "Change password"}
         </button>
-        {passMsg ? <p className="text-xs font-semibold text-moss-500">{passMsg}</p> : null}
-        {passErr ? <p className="text-xs font-semibold text-coral-500">{passErr}</p> : null}
+        <p className="mt-1 text-[13px] text-ink-600">We’ll email a link to {email || "you"}.</p>
+        {passMsg ? <p className="mt-1 text-sm text-moss-600">{passMsg}</p> : null}
+        {passErr ? <p className="mt-1 text-sm font-semibold text-coral-600">{passErr}</p> : null}
       </div>
     </div>
   );

@@ -325,51 +325,44 @@ async function restoreAssignmentUpdate(
 
   const beforeRows = asArray(before.category_months);
   const afterRows = asArray(afterSnapshot?.category_months);
-  const beforeByCategory = new Map(
-    beforeRows.map((row) => [String(row.category_id), row]),
-  );
-  const touchedIds = new Set<string>([
-    ...beforeRows.map((row) => String(row.category_id)),
-    ...afterRows.map((row) => String(row.category_id)),
-    ...(Array.isArray(before.touched_category_ids)
-      ? before.touched_category_ids.map(String)
-      : []),
-  ]);
+  const amounts = (rows: Array<Record<string, unknown>>) =>
+    new Map(rows.map((row) => [String(row.category_id), Number(row.assigned_cents ?? 0)]));
+  const beforeCents = amounts(beforeRows);
+  const afterCents = amounts(afterRows);
+  // Only the categories this change touched: the snapshot can hold others.
+  const touched = Array.isArray(before.touched_category_ids)
+    ? before.touched_category_ids.map(String)
+    : [...new Set([...beforeCents.keys(), ...afterCents.keys()])];
+  if (touched.length === 0) return;
 
-  for (const categoryId of touchedIds) {
-    const beforeRow = beforeByCategory.get(categoryId);
-    const assignedCents = beforeRow
-      ? Number(beforeRow.assigned_cents ?? 0)
-      : 0;
-    const userId = String(
-      beforeRow?.user_id ?? afterRows.find((row) => String(row.category_id) === categoryId)?.user_id ?? "",
-    );
+  const current = await supabase
+    .from("category_months")
+    .select("user_id,category_id,assigned_cents")
+    .eq("budget_id", budgetId)
+    .eq("month", month)
+    .in("category_id", touched);
+  if (current.error) throw new Error(current.error.message);
 
-    if (!userId) {
-      // No ownership context — best effort update of existing row only.
-      const { error } = await supabase
-        .from("category_months")
-        .update({ assigned_cents: assignedCents })
-        .eq("budget_id", budgetId)
-        .eq("category_id", categoryId)
-        .eq("month", month);
-      if (error) throw new Error(error.message);
-      continue;
-    }
-
-    const { error } = await supabase.from("category_months").upsert(
-      {
-        user_id: userId,
-        budget_id: budgetId,
-        category_id: categoryId,
-        month,
-        assigned_cents: assignedCents,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: "budget_id,category_id,month" },
-    );
-    if (error) throw new Error(error.message);
-  }
+  // Take back the difference rather than restoring the old amount, so anything
+  // assigned since then stays.
+  const updatedAt = new Date().toISOString();
+  const rows = (current.data ?? []).map((row) => {
+    const id = String(row.category_id);
+    const added = (afterCents.get(id) ?? 0) - (beforeCents.get(id) ?? 0);
+    return {
+      user_id: row.user_id,
+      budget_id: budgetId,
+      category_id: id,
+      month,
+      assigned_cents: Number(row.assigned_cents) - added,
+      updated_at: updatedAt,
+    };
+  });
+  if (rows.length === 0) return;
+  const { error } = await supabase
+    .from("category_months")
+    .upsert(rows, { onConflict: "budget_id,category_id,month" });
+  if (error) throw new Error(error.message);
 }
 
 async function restoreCategoryGroupDelete(

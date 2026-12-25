@@ -1,5 +1,5 @@
 import { AppShell } from "@/components/AppShell";
-import { InsightsExplorer } from "@/components/insights/InsightsExplorer";
+import { InsightsView } from "@/components/insights/InsightsView";
 import { getInsightsDataset } from "@/lib/insights/dataset";
 
 export default async function InsightsPage() {
@@ -7,7 +7,7 @@ export default async function InsightsPage() {
 
   return (
     <AppShell title="Insights">
-      <InsightsExplorer dataset={dataset} />
+      <InsightsView dataset={dataset} />
     </AppShell>
   );
 }

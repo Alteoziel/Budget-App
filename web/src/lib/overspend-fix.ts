@@ -38,92 +38,54 @@ export type OverspendDonorCandidate = {
   assignMode: AssignMode;
   assignFixedCents: number;
   assignPercent: number;
-  /** Manual opt-out from Fix Now funding sources. */
+  /** Manual opt-out from being suggested by “Cover it”. */
   excludeFromOverspendCover?: boolean;
 };
 
-type TransferDonation = Pick<FixDonation, "categoryId" | "cents">;
-type TransferAllocation = Pick<
-  FixAllocation,
-  "fromCategoryId" | "toCategoryId" | "cents"
->;
-
-export function validateOverspendTransferPlan(
-  donations: TransferDonation[],
-  allocations: TransferAllocation[],
-):
-  | {
-      ok: true;
-      donatedByCategory: Map<string, number>;
-      allocatedBySource: Map<string, number>;
-    }
-  | { ok: false; error: string } {
-  if (donations.length === 0 || allocations.length === 0) {
-    return { ok: false, error: "Nothing to move yet." };
+/** Everything that is short: overspent categories, then over-assigned money. */
+export function overspendTargets(
+  rows: Array<{ categoryId: string; categoryName: string; availableCents: number }>,
+  readyToAssignCents: number,
+): FixTarget[] {
+  const targets = rows
+    .filter((row) => row.availableCents < 0)
+    .map((row) => ({
+      categoryId: row.categoryId,
+      categoryName: row.categoryName,
+      shortfallCents: -row.availableCents,
+    }));
+  if (readyToAssignCents < 0) {
+    targets.push({
+      categoryId: READY_TO_ASSIGN_TARGET_ID,
+      categoryName: "Ready to assign",
+      shortfallCents: -readyToAssignCents,
+    });
   }
+  return targets;
+}
 
-  const donatedByCategory = new Map<string, number>();
-  for (const donation of donations) {
-    if (
-      !donation.categoryId ||
-      !Number.isSafeInteger(donation.cents) ||
-      donation.cents <= 0
-    ) {
-      return { ok: false, error: "Donation amounts must be positive whole cents." };
-    }
-    donatedByCategory.set(
-      donation.categoryId,
-      (donatedByCategory.get(donation.categoryId) ?? 0) + donation.cents,
-    );
+/** Spare money first, then the best donors, just enough to cover what is short. */
+export function suggestTakes(
+  needCents: number,
+  readyToAssignCents: number,
+  rankedDonors: Array<{ categoryId: string; availableCents: number }>,
+): Map<string, number> {
+  const takes = new Map<string, number>();
+  let need = needCents;
+  for (const source of [
+    { categoryId: READY_TO_ASSIGN_TARGET_ID, availableCents: readyToAssignCents },
+    ...rankedDonors,
+  ]) {
+    const cents = Math.min(need, source.availableCents);
+    if (cents <= 0) continue;
+    takes.set(source.categoryId, cents);
+    need -= cents;
   }
-
-  const allocatedBySource = new Map<string, number>();
-  for (const allocation of allocations) {
-    if (
-      !allocation.fromCategoryId ||
-      !allocation.toCategoryId ||
-      !Number.isSafeInteger(allocation.cents) ||
-      allocation.cents <= 0
-    ) {
-      return {
-        ok: false,
-        error: "Allocation amounts must be positive whole cents.",
-      };
-    }
-    if (allocation.fromCategoryId === allocation.toCategoryId) {
-      return { ok: false, error: "A category cannot fund itself." };
-    }
-    if (!donatedByCategory.has(allocation.fromCategoryId)) {
-      return {
-        ok: false,
-        error: "Every allocation must come from a donated category.",
-      };
-    }
-    allocatedBySource.set(
-      allocation.fromCategoryId,
-      (allocatedBySource.get(allocation.fromCategoryId) ?? 0) +
-        allocation.cents,
-    );
-  }
-
-  for (const [categoryId, allocated] of allocatedBySource) {
-    if (allocated > (donatedByCategory.get(categoryId) ?? 0)) {
-      return {
-        ok: false,
-        error: "Allocations exceed the money pulled from a category.",
-      };
-    }
-  }
-
-  return { ok: true, donatedByCategory, allocatedBySource };
+  return takes;
 }
 
 export function totalShortfallCents(targets: FixTarget[]): number {
   return targets.reduce((sum, target) => sum + Math.max(0, target.shortfallCents), 0);
-}
-
-export function totalDonatedCents(donations: FixDonation[]): number {
-  return donations.reduce((sum, donation) => sum + Math.max(0, donation.cents), 0);
 }
 
 /**
@@ -274,16 +236,4 @@ export function allocateDonations(
   const leftoverCents = pool.reduce((sum, donor) => sum + donor.remaining, 0);
 
   return { allocations, remainingCents, leftoverCents };
-}
-
-export function groupAllocationsByTarget(
-  allocations: FixAllocation[],
-): Map<string, FixAllocation[]> {
-  const map = new Map<string, FixAllocation[]>();
-  for (const allocation of allocations) {
-    const list = map.get(allocation.toCategoryId) ?? [];
-    list.push(allocation);
-    map.set(allocation.toCategoryId, list);
-  }
-  return map;
 }

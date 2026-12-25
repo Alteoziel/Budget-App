@@ -5,20 +5,15 @@ import { revalidatePath } from "next/cache";
 import { redirect, unstable_rethrow } from "next/navigation";
 import { z } from "zod";
 import {
-  budgetPagePath,
   currentBudgetMonth,
   dollarsToCents,
+  formatBudgetMonth,
   formatCents,
   isBudgetMonth,
   isValidIsoDate,
   maxAssignableBudgetMonth,
 } from "@/lib/money";
-import {
-  distributeByPercent,
-  distributeByPriority,
-  priorityNeedCents,
-  type AutoAssignMode,
-} from "@/lib/auto-assign";
+import { planAutoAssign, type AssignRuleKind } from "@/lib/auto-assign";
 import { getBudgetRows } from "@/lib/budget-data";
 import { getCurrentUser, requireBudget, setActiveBudgetId } from "@/lib/budget-context";
 import { hasRecentPrimarySignIn } from "@/lib/auth/reauth";
@@ -47,7 +42,8 @@ import {
 } from "@/lib/account-total-filter";
 import {
   READY_TO_ASSIGN_TARGET_ID,
-  validateOverspendTransferPlan,
+  allocateDonations,
+  overspendTargets,
 } from "@/lib/overspend-fix";
 import { suggestCategoryForPayee } from "@/lib/payee-categorization";
 import {
@@ -57,7 +53,6 @@ import {
   suggestMatchForManualTransaction,
 } from "@/lib/transaction-matching";
 import {
-  listRecentBudgetChanges,
   recordBudgetChange,
   restoreBudgetChange,
   type BudgetChangeLogRow,
@@ -340,7 +335,6 @@ export async function updatePasswordAction(
 
   await clearPasswordResetGrant();
   revalidatePath("/settings");
-  revalidatePath("/settings/password");
   return { ok: true, message: "Password updated." };
 }
 
@@ -656,26 +650,6 @@ async function swapSortOrder(options: {
   return { ok: true };
 }
 
-export async function createCategoryGroupAction(
-  name: string,
-): Promise<{ ok: true; id: string; name: string } | { ok: false; error: string }> {
-  const { supabase, user, budget } = await requireBudget("editor");
-  const groupName = name.trim();
-  if (!groupName) return { ok: false, error: "Group name is required." };
-  if (groupName.length > 80) return { ok: false, error: "Group name is too long." };
-
-  const groupId = await resolveCategoryGroupId(
-    supabase,
-    user.id,
-    budget.id,
-    groupName,
-  );
-  if (!groupId) return { ok: false, error: "Could not create category group." };
-
-  revalidatePath("/budget");
-  return { ok: true, id: groupId, name: groupName };
-}
-
 export async function createCategoryAction(formData: FormData) {
   const { supabase, user, budget } = await requireBudget("editor");
   const selectedGroupId = String(formData.get("group_id") ?? "").trim();
@@ -938,51 +912,6 @@ export async function deleteCategoryAction(formData: FormData) {
   revalidatePath("/transactions");
 }
 
-/** Toggle whether Fix Now may pull from this category to cover overspending. */
-export async function toggleCategoryOverspendCoverAction(formData: FormData) {
-  const { supabase, budget } = await requireBudget("editor");
-  const categoryId = String(formData.get("category_id") ?? "");
-  if (!categoryId) {
-    redirectWithError("/budget", "Category not found.");
-  }
-
-  const { data: category, error: loadError } = await supabase
-    .from("categories")
-    .select("id,name,exclude_from_overspend_cover")
-    .eq("budget_id", budget.id)
-    .eq("id", categoryId)
-    .maybeSingle();
-
-  if (loadError) {
-    redirectWithError(
-      "/budget",
-      /exclude_from_overspend|column|schema cache/i.test(loadError.message)
-        ? "Run the exclude_from_overspend_cover migration in Supabase, then try again."
-        : "Could not update category.",
-    );
-  }
-  if (!category) {
-    redirectWithError("/budget", "Category not found.");
-  }
-
-  const next = !Boolean(category!.exclude_from_overspend_cover);
-  const { error } = await supabase
-    .from("categories")
-    .update({ exclude_from_overspend_cover: next })
-    .eq("budget_id", budget.id)
-    .eq("id", categoryId);
-  if (error) {
-    redirectWithError(
-      "/budget",
-      /exclude_from_overspend|column|schema cache/i.test(error.message)
-        ? "Run the exclude_from_overspend_cover migration in Supabase, then try again."
-        : "Could not update category.",
-    );
-  }
-
-  revalidatePath("/budget");
-}
-
 export async function renameCategoryGroupAction(formData: FormData) {
   const { supabase, user, budget } = await requireBudget("editor");
   const groupId = String(formData.get("group_id") ?? "");
@@ -1207,552 +1136,273 @@ export async function reorderCategoryAction(formData: FormData) {
   revalidatePath("/budget");
 }
 
-async function upsertAssignedCents(options: {
+type ActionResult = { ok: true; message?: string } | { ok: false; error: string };
+
+function assignableMonth(raw: string): string | null {
+  const live = currentBudgetMonth();
+  const last = maxAssignableBudgetMonth(live);
+  return isBudgetMonth(raw) && raw >= live && (last == null || raw <= last) ? raw : null;
+}
+
+/** Save several categories’ assigned amounts at once: all of them, or none. */
+async function saveAssigned(options: {
   supabase: Awaited<ReturnType<typeof requireBudget>>["supabase"];
   userId: string;
   budgetId: string;
-  categoryId: string;
   month: string;
-  assignedCents: number;
-}) {
-  const monthUpsert = await options.supabase.from("budget_months").upsert(
-    { user_id: options.userId, budget_id: options.budgetId, month: options.month },
-    { onConflict: "budget_id,month" },
-  );
-  if (monthUpsert.error) {
-    budgetError(options.month, "Could not save budget month.");
-  }
+  assigned: Map<string, number>;
+  /** Shown in Recent changes, where the whole move can be undone. */
+  summary?: string;
+}): Promise<ActionResult> {
+  const { supabase, userId, budgetId, month, assigned, summary } = options;
+  const ids = [...assigned.keys()];
+  const failed = { ok: false, error: "That didn’t save, and nothing was changed. Try again." } as const;
+  const load = () =>
+    supabase
+      .from("category_months")
+      .select("*")
+      .eq("budget_id", budgetId)
+      .eq("month", month)
+      .in("category_id", ids);
 
-  const { error } = await options.supabase.from("category_months").upsert(
-    {
-      user_id: options.userId,
-      budget_id: options.budgetId,
-      category_id: options.categoryId,
-      month: options.month,
-      assigned_cents: options.assignedCents,
-      updated_at: new Date().toISOString(),
-    },
+  const before = summary ? await load() : null;
+  if (before?.error) return failed;
+  const monthRow = await supabase
+    .from("budget_months")
+    .upsert({ user_id: userId, budget_id: budgetId, month }, { onConflict: "budget_id,month" });
+  if (monthRow.error) return failed;
+  const now = new Date().toISOString();
+  const { error } = await supabase.from("category_months").upsert(
+    ids.map((categoryId) => ({
+      user_id: userId,
+      budget_id: budgetId,
+      category_id: categoryId,
+      month,
+      assigned_cents: assigned.get(categoryId)!,
+      updated_at: now,
+    })),
     { onConflict: "budget_id,category_id,month" },
   );
-  if (error) {
-    budgetError(options.month, "Could not save assignment.");
+  if (error) return failed;
+
+  if (summary) {
+    const after = await load();
+    const snapshot = { kind: "auto_assign", month, touched_category_ids: ids };
+    await recordBudgetChange(supabase, {
+      budgetId,
+      actorUserId: userId,
+      entityType: "assignment",
+      entityId: null,
+      action: "update",
+      summary,
+      beforeSnapshot: { ...snapshot, category_months: before?.data ?? [] },
+      afterSnapshot: { ...snapshot, category_months: after.data ?? [] },
+    });
   }
+  revalidatePath("/budget");
+  return { ok: true };
 }
 
-function budgetError(month: string, message: string): never {
-  redirect(
-    budgetPagePath({
-      month,
-      error: message,
-    }),
-  );
-}
-
-/** One amount box: +, −, set, auto:%, auto:#, AP */
-export async function categoryAmountAction(formData: FormData) {
+/** Put money into a category, or take it back out. */
+export async function changeAssignedAction(input: {
+  categoryId: string;
+  month: string;
+  amount: string;
+  direction: "add" | "take";
+}): Promise<ActionResult> {
   const { supabase, user, budget } = await requireBudget("editor");
-  const categoryId = String(formData.get("category_id") ?? "");
-  const month = String(formData.get("month") ?? currentBudgetMonth());
-  const intent = String(formData.get("intent") ?? "");
-  const amountRaw = String(formData.get("amount") ?? "").trim();
-  const liveMonth = currentBudgetMonth();
-  const maxFuture = maxAssignableBudgetMonth(liveMonth);
-
-  if (
-    !categoryId ||
-    !isBudgetMonth(month) ||
-    month < liveMonth ||
-    (maxFuture != null && month > maxFuture)
-  ) {
-    budgetError(liveMonth, "Invalid assignment.");
+  const month = assignableMonth(String(input.month));
+  if (!month) return { ok: false, error: "That month can’t be changed." };
+  const cents = dollarsToCents(String(input.amount));
+  if (cents == null || cents <= 0) {
+    return { ok: false, error: "Enter an amount like 25 or 25.50." };
   }
 
-  const owned = await supabase
-    .from("categories")
-    .select("id")
-    .eq("budget_id", budget.id)
-    .eq("id", categoryId)
-    .maybeSingle();
-  if (!owned.data?.id) {
-    budgetError(month, "Category not found.");
-  }
-
-  if (intent === "auto_percent") {
-    const percent = Number(amountRaw);
-    if (!Number.isFinite(percent) || percent < 0 || percent > 100) {
-      budgetError(month, "Enter a percentage from 0 to 100.");
-    }
-    const { error } = await supabase
-      .from("categories")
-      .update({
-        // Clearing one rule must not switch off the other.
-        ...(percent > 0 ? { assign_mode: "percent" } : {}),
-        assign_percent: Math.round(percent * 100) / 100,
-      })
+  const categoryId = String(input.categoryId);
+  const [owned, current] = await Promise.all([
+    supabase.from("categories").select("id").eq("budget_id", budget.id).eq("id", categoryId).maybeSingle(),
+    supabase
+      .from("category_months")
+      .select("assigned_cents")
       .eq("budget_id", budget.id)
-      .eq("id", categoryId);
-    if (error) {
-      budgetError(
-        month,
-        /assign_mode|assign_percent|column|schema cache/i.test(error.message)
-          ? "Run the assign_fixed_cents migration in Supabase, then try again."
-          : "Could not save that percentage.",
-      );
-    }
-    revalidatePath("/budget");
-    return;
-  }
+      .eq("category_id", categoryId)
+      .eq("month", month)
+      .maybeSingle(),
+  ]);
+  if (!owned.data) return { ok: false, error: "That category no longer exists." };
+  if (current.error) return { ok: false, error: "That didn’t save. Try again." };
 
-  if (intent === "auto_fixed") {
-    const cents = dollarsToCents(amountRaw || "0");
-    if (cents === null || cents < 0) {
-      budgetError(month, "Enter a valid dollar amount.");
-    }
-    const target = supabase
-      .from("categories")
-      .update(
-        cents > 0
-          ? { assign_mode: "fixed", assign_fixed_cents: cents }
-          : // Off means off: don't fall back to a percentage from long ago.
-            { assign_mode: "percent", assign_percent: 0, assign_fixed_cents: 0 },
-      )
-      .eq("budget_id", budget.id)
-      .eq("id", categoryId);
-    // Clearing the fixed amount is a no-op when a percentage is in use.
-    const { error } = await (cents > 0 ? target : target.eq("assign_mode", "fixed"));
-    if (error) {
-      budgetError(
-        month,
-        /assign_mode|assign_fixed|column|schema cache/i.test(error.message)
-          ? "Run the assign_fixed_cents migration in Supabase, then try again."
-          : "Could not save that amount.",
-      );
-    }
-    revalidatePath("/budget");
-    return;
-  }
-
-  if (intent === "auto_priority") {
-    const priority = Number(amountRaw || "0");
-    if (
-      !Number.isFinite(priority) ||
-      !Number.isInteger(priority) ||
-      priority < 0 ||
-      priority > 9999
-    ) {
-      budgetError(
-        month,
-        "Enter a whole number, or 0 to turn priority off.",
-      );
-    }
-    const { error } = await supabase
-      .from("categories")
-      .update({ assign_priority: priority })
-      .eq("budget_id", budget.id)
-      .eq("id", categoryId);
-    if (error) {
-      budgetError(
-        month,
-        /assign_priority|column|schema cache/i.test(error.message)
-          ? "Run the assign_priority migration in Supabase, then try again."
-          : "Could not save that priority.",
-      );
-    }
-    revalidatePath("/budget");
-    return;
-  }
-
-  const delta = dollarsToCents(amountRaw || "0");
-  if (delta === null) {
-    budgetError(month, "Enter a valid dollar amount.");
-  }
-
-  const currentRes = await supabase
-    .from("category_months")
-    .select("assigned_cents")
-    .eq("budget_id", budget.id)
-    .eq("category_id", categoryId)
-    .eq("month", month)
-    .maybeSingle();
-  if (currentRes.error) {
-    budgetError(month, "Could not load current assignment.");
-  }
-  const current = Number(currentRes.data?.assigned_cents ?? 0);
-
-  let next = current;
-  if (intent === "add") next = current + delta;
-  else if (intent === "sub") next = current - delta;
-  else if (intent === "set") next = delta;
-  else budgetError(month, "Unknown amount action.");
-
-  await upsertAssignedCents({
+  const now = Number(current.data?.assigned_cents ?? 0);
+  return saveAssigned({
     supabase,
     userId: user.id,
     budgetId: budget.id,
-    categoryId,
     month,
-    assignedCents: next,
+    assigned: new Map([[categoryId, input.direction === "take" ? now - cents : now + cents]]),
   });
+}
+
+/** Choose what “Assign for me” gives a category. */
+export async function saveAssignRuleAction(input: {
+  categoryId: string;
+  kind: AssignRuleKind;
+  value: string;
+}): Promise<ActionResult> {
+  const { supabase, budget } = await requireBudget("editor");
+  const raw = String(input.value ?? "").trim();
+  // Exactly one rule at a time, so clear the others.
+  const columns = { assign_mode: "percent", assign_percent: 0, assign_fixed_cents: 0, assign_priority: 0 };
+
+  if (input.kind === "fixed") {
+    const cents = dollarsToCents(raw);
+    if (cents == null || cents <= 0) return { ok: false, error: "Enter an amount like 25 or 25.50." };
+    columns.assign_mode = "fixed";
+    columns.assign_fixed_cents = cents;
+  } else if (input.kind === "share") {
+    const percent = Number(raw.replace("%", ""));
+    if (!raw || !Number.isFinite(percent) || percent <= 0 || percent > 100) {
+      return { ok: false, error: "Enter a percentage from 1 to 100." };
+    }
+    columns.assign_percent = Math.round(percent * 100) / 100;
+  } else if (input.kind === "goal") {
+    const order = Number(raw || "1");
+    if (!Number.isInteger(order) || order < 1 || order > 9999) {
+      return { ok: false, error: "Enter a whole number. 1 is filled first." };
+    }
+    columns.assign_priority = order;
+  } else if (input.kind !== "none") {
+    return { ok: false, error: "Choose one of the options." };
+  }
+
+  const { data, error } = await supabase
+    .from("categories")
+    .update(columns)
+    .eq("budget_id", budget.id)
+    .eq("id", String(input.categoryId))
+    .select("id");
+  if (error || !data?.length) return { ok: false, error: "That didn’t save. Try again." };
   revalidatePath("/budget");
+  return { ok: true };
 }
 
-/** @deprecated Prefer categoryAmountAction with intent=set */
-export async function assignCategoryAction(formData: FormData) {
-  if (!formData.get("intent")) formData.set("intent", "set");
-  if (!formData.get("amount") && formData.get("assigned") != null) {
-    formData.set("amount", String(formData.get("assigned")));
-  }
-  return categoryAmountAction(formData);
+/** Whether “Cover it” may suggest taking money from this category. */
+export async function setCategoryProtectedAction(
+  categoryId: string,
+  isProtected: boolean,
+): Promise<ActionResult> {
+  const { supabase, budget } = await requireBudget("editor");
+  const { data, error } = await supabase
+    .from("categories")
+    .update({ exclude_from_overspend_cover: isProtected === true })
+    .eq("budget_id", budget.id)
+    .eq("id", String(categoryId))
+    .select("id");
+  if (error || !data?.length) return { ok: false, error: "That didn’t save. Try again." };
+  revalidatePath("/budget");
+  return { ok: true };
 }
 
-/** @deprecated Prefer categoryAmountAction with intent=auto_percent */
-export async function setCategoryAssignPercentAction(formData: FormData) {
-  if (!formData.get("intent")) formData.set("intent", "auto_percent");
-  if (!formData.get("amount") && formData.get("assign_percent") != null) {
-    formData.set("amount", String(formData.get("assign_percent")));
-  }
-  return categoryAmountAction(formData);
-}
-
-export async function autoAssignAction(formData: FormData) {
+export async function autoAssignAction(rawMonth: string): Promise<ActionResult> {
   const { supabase, user, budget } = await requireBudget("editor");
-  const month = String(formData.get("month") ?? currentBudgetMonth());
-  const liveMonth = currentBudgetMonth();
-  const maxFuture = maxAssignableBudgetMonth(liveMonth);
-  if (
-    !isBudgetMonth(month) ||
-    month < liveMonth ||
-    (maxFuture != null && month > maxFuture)
-  ) {
-    budgetError(liveMonth, "Invalid month.");
-  }
-
-  const modeRaw = String(formData.get("mode") ?? "regular");
-  const mode: AutoAssignMode =
-    modeRaw === "priority" ? "priority" : "regular";
+  const month = assignableMonth(String(rawMonth));
+  if (!month) return { ok: false, error: "That month can’t be changed." };
 
   const { readyToAssignCents, rows } = await getBudgetRows(month);
-  if (readyToAssignCents <= 0) {
-    budgetError(
-      month,
-      "There’s nothing left to assign.",
-    );
-  }
+  const plan = planAutoAssign(readyToAssignCents, rows);
+  if (plan.error) return { ok: false, error: plan.error };
 
-  const distributed =
-    mode === "priority"
-      ? distributeByPriority(
-          readyToAssignCents,
-          rows.map((row) => ({
-            categoryId: row.categoryId,
-            assignPriority: row.assignPriority,
-            needCents: priorityNeedCents({
-              goalCents: row.goalCents,
-              availableCents: row.availableCents,
-              assignFixedCents: row.assignFixedCents,
-            }),
-            currentAssignedCents: row.assignedCents,
-          })),
-        )
-      : distributeByPercent(
-          readyToAssignCents,
-          rows.map((row) => ({
-            categoryId: row.categoryId,
-            assignMode: row.assignMode,
-            assignPercent: row.assignPercent,
-            assignFixedCents: row.assignFixedCents,
-            currentAssignedCents: row.assignedCents,
-          })),
-        );
-
-  const { assignments, totalAdded, error: distError } = distributed;
-  if (distError) {
-    budgetError(month, distError);
-  }
-  if (totalAdded <= 0) {
-    budgetError(month, "No category has an automatic amount yet. Open a category to set one.");
-  }
-
-  const touchedCategoryIds = assignments
-    .filter((assignment) => assignment.addedCents > 0)
-    .map((assignment) => assignment.categoryId);
-
-  const { data: beforeMonths } = await supabase
-    .from("category_months")
-    .select("*")
-    .eq("budget_id", budget.id)
-    .eq("month", month);
-
-  const monthUpsert = await supabase.from("budget_months").upsert(
-    { user_id: user.id, budget_id: budget.id, month },
-    { onConflict: "budget_id,month" },
-  );
-  if (monthUpsert.error) {
-    budgetError(month, "Could not save budget month.");
-  }
-
-  // One statement, so it either all applies or none of it does.
-  const now = new Date().toISOString();
-  const { error: assignError } = await supabase.from("category_months").upsert(
-    assignments
-      .filter((assignment) => assignment.addedCents > 0)
-      .map((assignment) => ({
-        user_id: user.id,
-        budget_id: budget.id,
-        category_id: assignment.categoryId,
-        month,
-        assigned_cents: assignment.assignedCents,
-        updated_at: now,
-      })),
-    { onConflict: "budget_id,category_id,month" },
-  );
-  if (assignError) {
-    budgetError(month, "Auto-assign didn’t go through. Nothing was changed — try again.");
-  }
-
-  const { data: afterMonths } = await supabase
-    .from("category_months")
-    .select("*")
-    .eq("budget_id", budget.id)
-    .eq("month", month);
-
-  await recordBudgetChange(supabase, {
+  const saved = await saveAssigned({
+    supabase,
+    userId: user.id,
     budgetId: budget.id,
-    actorUserId: user.id,
-    entityType: "assignment",
-    entityId: null,
-    action: "update",
-    summary: `${mode === "priority" ? "Priority auto-assigned" : "Auto-assigned"} ${formatCents(totalAdded)} for ${month}`,
-    beforeSnapshot: {
-      kind: "auto_assign",
-      mode,
-      month,
-      category_months: beforeMonths ?? [],
-      touched_category_ids: touchedCategoryIds,
-    },
-    afterSnapshot: {
-      kind: "auto_assign",
-      mode,
-      month,
-      category_months: afterMonths ?? [],
-      touched_category_ids: touchedCategoryIds,
-      total_added_cents: totalAdded,
-    },
+    month,
+    assigned: new Map(plan.assignments.map((a) => [a.categoryId, a.assignedCents])),
+    summary: `Assigned ${formatCents(plan.totalAdded)} for you in ${formatBudgetMonth(month)}`,
   });
-
-  revalidatePath("/budget");
-  revalidatePath("/settings");
-  redirect(budgetPagePath({ month, assigned: totalAdded }));
+  if (!saved.ok) return saved;
+  const count = plan.assignments.length;
+  return {
+    ok: true,
+    message: `Assigned ${formatCents(plan.totalAdded)} to ${count} ${count === 1 ? "category" : "categories"}.`,
+  };
 }
 
-const MONEY_EXCHANGES_ACCOUNT = "Money Exchanges";
-
-async function ensureMoneyExchangesAccount(
-  supabase: Awaited<ReturnType<typeof requireBudget>>["supabase"],
-  userId: string,
-  budgetId: string,
-): Promise<string | null> {
-  const existing = await supabase
-    .from("accounts")
-    .select("id")
-    .eq("budget_id", budgetId)
-    .ilike("name", escapeIlikeExact(MONEY_EXCHANGES_ACCOUNT))
-    .maybeSingle();
-  if (existing.data?.id) return existing.data.id as string;
-
-  const created = await supabase
-    .from("accounts")
-    .insert({
-      user_id: userId,
-      budget_id: budgetId,
-      name: MONEY_EXCHANGES_ACCOUNT,
-      account_type: "other",
-    })
-    .select("id")
-    .single();
-  if (created.data?.id) return created.data.id as string;
-
-  // Lost a race, or the column set differs — look it up once more.
-  const retry = await supabase
-    .from("accounts")
-    .select("id")
-    .eq("budget_id", budgetId)
-    .ilike("name", escapeIlikeExact(MONEY_EXCHANGES_ACCOUNT))
-    .maybeSingle();
-  return (retry.data?.id as string | undefined) ?? null;
-}
-
-export async function applyOverspendFixAction(payload: {
+/** Cover what is short by moving assigned money from the chosen places. */
+export async function coverOverspendingAction(input: {
   month: string;
-  donations: Array<{ categoryId: string; cents: number }>;
-  allocations: Array<{ fromCategoryId: string; toCategoryId: string; cents: number }>;
-}): Promise<{ ok: true; movedCents: number } | { ok: false; error: string }> {
+  takes: Array<{ categoryId: string; cents: number }>;
+}): Promise<ActionResult> {
   const { supabase, user, budget } = await requireBudget("editor");
+  const month = assignableMonth(String(input?.month));
+  if (!month) return { ok: false, error: "That month can’t be changed." };
+  const takes = Array.isArray(input.takes) ? input.takes : [];
   if (
-    !payload ||
-    !Array.isArray(payload.donations) ||
-    !Array.isArray(payload.allocations) ||
-    payload.donations.length > 500 ||
-    payload.allocations.length > 1000
+    takes.length === 0 ||
+    takes.length > 500 ||
+    new Set(takes.map((take) => take.categoryId)).size !== takes.length ||
+    takes.some((take) => !Number.isSafeInteger(take.cents) || take.cents <= 0)
   ) {
-    return { ok: false, error: "Invalid or oversized budget fix." };
+    return { ok: false, error: "Choose where to take the money from." };
   }
-  const month = isBudgetMonth(payload.month) ? payload.month : currentBudgetMonth();
 
-  const donations = payload.donations;
-  const allocations = payload.allocations;
-  const plan = validateOverspendTransferPlan(donations, allocations);
-  if (!plan.ok) return plan;
-
-  const lockToken = crypto.randomUUID();
-  const lock = await supabase.rpc("acquire_overspend_fix_lock", {
-    p_budget_id: budget.id,
-    p_month: month,
-    p_lock_token: lockToken,
-  });
-  if (lock.error) {
-    return {
-      ok: false,
-      error: "Could not secure this fix. Apply the latest security migration.",
-    };
-  }
-  if (!lock.data) {
-    return {
-      ok: false,
-      error: "Another budget fix is already in progress. Try again shortly.",
-    };
+  const lock = { p_budget_id: budget.id, p_month: month, p_lock_token: crypto.randomUUID() };
+  const locked = await supabase.rpc("acquire_overspend_fix_lock", lock);
+  if (locked.error) return { ok: false, error: "That didn’t save. Try again." };
+  if (!locked.data) {
+    return { ok: false, error: "Someone else is covering this right now. Try again in a moment." };
   }
 
   try {
-    const { rows } = await getBudgetRows(month);
+    const { rows, readyToAssignCents } = await getBudgetRows(month);
     const rowById = new Map(rows.map((row) => [row.categoryId, row]));
-
-    // A donor can never give away more than it actually has available.
-    for (const [categoryId, donatedCents] of plan.donatedByCategory) {
-      const row = rowById.get(categoryId);
-      if (!row) return { ok: false, error: "A category in this fix no longer exists." };
-      if (row.excludeFromOverspendCover) {
-        return {
-          ok: false,
-          error: `${row.categoryName} is protected from funding overspending.`,
-        };
+    for (const take of takes) {
+      const row = rowById.get(take.categoryId);
+      const fromReady = take.categoryId === READY_TO_ASSIGN_TARGET_ID;
+      if (!fromReady && !row) return { ok: false, error: "One of those categories no longer exists." };
+      if (row?.excludeFromOverspendCover) {
+        return { ok: false, error: `${row.categoryName} is protected. Turn that off to use its money.` };
       }
-      if (donatedCents > row.availableCents) {
+      const available = fromReady ? readyToAssignCents : row!.availableCents;
+      if (take.cents > available) {
         return {
           ok: false,
-          error: `${row.categoryName} only has ${(row.availableCents / 100).toFixed(2)} available.`,
+          error: `${fromReady ? "Ready to assign" : row!.categoryName} only has ${formatCents(Math.max(0, available))}.`,
         };
       }
     }
 
-    const toReadyToAssign = allocations.filter(
-      (a) => a.toCategoryId === READY_TO_ASSIGN_TARGET_ID,
-    );
-    const betweenCategories = allocations.filter(
-      (a) => a.toCategoryId !== READY_TO_ASSIGN_TARGET_ID,
-    );
+    const moves = allocateDonations(
+      overspendTargets(rows, readyToAssignCents),
+      takes.map((take) => ({ ...take, categoryName: "" })),
+    ).allocations;
+    if (moves.length === 0) return { ok: false, error: "Nothing needs covering any more." };
 
-    for (const allocation of betweenCategories) {
-      if (!rowById.has(allocation.toCategoryId)) {
-        return { ok: false, error: "An overspent category no longer exists." };
-      }
-    }
-
-    const monthUpsert = await supabase.from("budget_months").upsert(
-      { user_id: user.id, budget_id: budget.id, month },
-      { onConflict: "budget_id,month" },
-    );
-    if (monthUpsert.error) {
-      return { ok: false, error: "Could not save budget month." };
-    }
-
-    // Money returned to Ready to assign lowers what the donor has assigned.
-    const pulledBack = new Map<string, number>();
-    for (const allocation of toReadyToAssign) {
-      pulledBack.set(
-        allocation.fromCategoryId,
-        (pulledBack.get(allocation.fromCategoryId) ?? 0) + allocation.cents,
+    // Moving money only changes what is assigned. (It used to be stored as pairs
+    // of made-up transactions, which then showed up as spending and income.)
+    const assigned = new Map<string, number>();
+    const change = (categoryId: string, cents: number) => {
+      if (categoryId === READY_TO_ASSIGN_TARGET_ID) return;
+      assigned.set(
+        categoryId,
+        (assigned.get(categoryId) ?? rowById.get(categoryId)!.assignedCents) + cents,
       );
+    };
+    for (const move of moves) {
+      change(move.fromCategoryId, -move.cents);
+      change(move.toCategoryId, move.cents);
     }
-    const pulledBackRows = [...pulledBack].map(([categoryId, cents]) => {
-      const row = rowById.get(categoryId);
-      return {
-        user_id: user.id,
-        budget_id: budget.id,
-        category_id: categoryId,
-        month,
-        assigned_cents: (row?.assignedCents ?? 0) - cents,
-        updated_at: new Date().toISOString(),
-      };
+    const moved = moves.reduce((sum, move) => sum + move.cents, 0);
+    const saved = await saveAssigned({
+      supabase,
+      userId: user.id,
+      budgetId: budget.id,
+      month,
+      assigned,
+      summary: `Covered ${formatCents(moved)} of overspending in ${formatBudgetMonth(month)}`,
     });
-    if (pulledBackRows.length) {
-      const { error } = await supabase.from("category_months").upsert(
-        pulledBackRows,
-        { onConflict: "budget_id,category_id,month" },
-      );
-      if (error) {
-        return { ok: false, error: "Could not return money to Ready to assign." };
-      }
-    }
-
-    // Category-to-category coverage is recorded as a matched pair of transactions.
-    let movedCents = toReadyToAssign.reduce((sum, a) => sum + a.cents, 0);
-    if (betweenCategories.length) {
-      const accountId = await ensureMoneyExchangesAccount(supabase, user.id, budget.id);
-      if (!accountId) {
-        return { ok: false, error: `Could not create the “${MONEY_EXCHANGES_ACCOUNT}” account.` };
-      }
-
-      const today = new Date().toISOString().slice(0, 10);
-      const txnRows = betweenCategories.flatMap((allocation) => {
-        const from = rowById.get(allocation.fromCategoryId);
-        const to = rowById.get(allocation.toCategoryId);
-        const fromName = from?.categoryName ?? "Category";
-        const toName = to?.categoryName ?? "Category";
-        const memo = `Budget fix ${month}`;
-        return [
-          {
-            user_id: user.id,
-            budget_id: budget.id,
-            account_id: accountId,
-            category_id: allocation.fromCategoryId,
-            occurred_on: today,
-            payee: `${fromName} → ${toName}`.slice(0, 200),
-            memo,
-            amount_cents: -allocation.cents,
-            cleared: true,
-          },
-          {
-            user_id: user.id,
-            budget_id: budget.id,
-            account_id: accountId,
-            category_id: allocation.toCategoryId,
-            occurred_on: today,
-            payee: `${toName} ← ${fromName}`.slice(0, 200),
-            memo,
-            amount_cents: allocation.cents,
-            cleared: true,
-          },
-        ];
-      });
-
-      const { error } = await supabase.from("transactions").insert(txnRows);
-      if (error) {
-        return { ok: false, error: "Could not record the money exchange transactions." };
-      }
-      movedCents += betweenCategories.reduce((sum, a) => sum + a.cents, 0);
-    }
-
-    revalidatePath("/budget");
-    revalidatePath("/accounts");
-    revalidatePath("/insights");
-    return { ok: true, movedCents };
+    return saved.ok ? { ok: true, message: `Covered ${formatCents(moved)}.` } : saved;
   } finally {
-    await supabase.rpc("release_overspend_fix_lock", {
-      p_budget_id: budget.id,
-      p_month: month,
-      p_lock_token: lockToken,
-    });
+    await supabase.rpc("release_overspend_fix_lock", lock);
   }
 }
 
@@ -2595,7 +2245,7 @@ export async function undoBudgetChangeAction(formData: FormData) {
   const { supabase, budget } = await requireBudget("editor");
   const changeId = String(formData.get("change_id") ?? "").trim();
   if (!changeId) {
-    redirectWithError("/settings", "Change not found.");
+    redirectWithError("/settings/changes", "Change not found.");
   }
 
   const { data, error } = await supabase
@@ -2609,7 +2259,7 @@ export async function undoBudgetChangeAction(formData: FormData) {
 
   if (error || !data) {
     redirectWithError(
-      "/settings",
+      "/settings/changes",
       /does not exist|schema cache|relation/i.test(error?.message ?? "")
         ? "Run the recent-changes migration in Supabase, then try again."
         : "Change not found or already expired.",
@@ -2620,7 +2270,7 @@ export async function undoBudgetChangeAction(formData: FormData) {
     await restoreBudgetChange(supabase, budget.id, data as BudgetChangeLogRow);
   } catch (err) {
     redirectWithError(
-      "/settings",
+      "/settings/changes",
       err instanceof Error ? err.message : "Could not undo that change.",
     );
   }
@@ -2631,13 +2281,8 @@ export async function undoBudgetChangeAction(formData: FormData) {
   revalidatePath("/insights");
   revalidatePath("/settings");
   redirect(
-    `/settings?notice=${encodeURIComponent("Change undone")}&changes=1`,
+    `/settings/changes?notice=${encodeURIComponent("Change undone.")}`,
   );
-}
-
-export async function getRecentBudgetChangesAction(): Promise<BudgetChangeLogRow[]> {
-  const { supabase, budget } = await requireBudget("viewer");
-  return listRecentBudgetChanges(supabase, budget.id);
 }
 
 const importSchema = z.object({
@@ -3011,7 +2656,7 @@ export async function importYnabCsvAction(
 export async function switchBudgetAction(formData: FormData) {
   const { supabase, user } = await requireUser();
   const budgetId = String(formData.get("budget_id") ?? "");
-  if (!budgetId) redirectWithError("/settings", "Budget required.");
+  if (!budgetId) redirectWithError("/settings/budget", "Budget required.");
 
   const membership = await supabase
     .from("budget_members")
@@ -3020,7 +2665,7 @@ export async function switchBudgetAction(formData: FormData) {
     .eq("user_id", user.id)
     .maybeSingle();
   if (!membership.data) {
-    redirectWithError("/settings", "You are not a member of that budget.");
+    redirectWithError("/settings/budget", "You are not a member of that budget.");
   }
 
   await setActiveBudgetId(budgetId);
@@ -3038,7 +2683,7 @@ export async function createBudgetAction(formData: FormData) {
     .select("id")
     .single();
   if (created.error || !created.data?.id) {
-    redirectWithError("/settings", "Could not create budget.");
+    redirectWithError("/settings/budget", "Could not create budget.");
   }
   const newBudgetId = created.data!.id;
   const membership = await supabase.from("budget_members").insert({
@@ -3047,25 +2692,25 @@ export async function createBudgetAction(formData: FormData) {
     role: "owner",
   });
   if (membership.error) {
-    redirectWithError("/settings", "Could not create budget.");
+    redirectWithError("/settings/budget", "Could not create budget.");
   }
   await setActiveBudgetId(newBudgetId);
   await supabase.from("profiles").update({ current_budget_id: newBudgetId }).eq("id", user.id);
   revalidatePath("/", "layout");
-  redirect("/settings");
+  redirect("/settings/budget");
 }
 
 export async function renameBudgetAction(formData: FormData) {
   const { supabase, budget } = await requireBudget("admin");
   const name = String(formData.get("name") ?? "").trim();
-  if (!name) redirectWithError("/settings", "Budget name is required.");
+  if (!name) redirectWithError("/settings/budget", "Budget name is required.");
   const { error } = await supabase
     .from("budgets")
     .update({ name, updated_at: new Date().toISOString() })
     .eq("id", budget.id);
-  if (error) redirectWithError("/settings", "Could not rename budget.");
+  if (error) redirectWithError("/settings/budget", "Could not rename budget.");
   revalidatePath("/", "layout");
-  redirect("/settings");
+  redirect("/settings/budget");
 }
 
 export async function deleteBudgetAction(formData: FormData) {
@@ -3073,24 +2718,24 @@ export async function deleteBudgetAction(formData: FormData) {
   const confirmName = String(formData.get("confirm_name") ?? "").trim();
   const confirmDelete = String(formData.get("confirm_delete") ?? "").trim();
   if (confirmName !== budget.name) {
-    redirectWithError("/settings", "Type the budget name exactly to delete it.");
+    redirectWithError("/settings/budget", "Type the budget name exactly to delete it.");
   }
   if (confirmDelete !== "DELETE") {
     redirectWithError(
-      "/settings",
+      "/settings/budget",
       "Type DELETE in capitals to confirm permanent budget deletion.",
     );
   }
   if (role !== "owner") {
-    redirectWithError("/settings", "Only an owner can delete a budget.");
+    redirectWithError("/settings/budget", "Only an owner can delete a budget.");
   }
 
   const { error } = await supabase.from("budgets").delete().eq("id", budget.id);
-  if (error) redirectWithError("/settings", "Could not delete budget.");
+  if (error) redirectWithError("/settings/budget", "Could not delete budget.");
 
   await supabase.from("profiles").update({ current_budget_id: null }).eq("id", user.id);
   revalidatePath("/", "layout");
-  redirect("/settings");
+  redirect("/budget");
 }
 
 function hashInviteToken(token: string) {
@@ -3099,11 +2744,11 @@ function hashInviteToken(token: string) {
 
 const INVITE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
-/** Single-use role invite that expires in 30 days. Returns a complete URL. */
+/** Single-use role invite that expires in 30 days. Returns its path on this site. */
 export async function generateRoleInviteAction(
   roleInput: string,
 ): Promise<
-  | { ok: true; url: string; token: string; role: BudgetRole }
+  | { ok: true; path: string }
   | { ok: false; error: string }
 > {
   const { supabase, user, budget, role: callerRole } =
@@ -3129,40 +2774,23 @@ export async function generateRoleInviteAction(
   });
   if (error) return { ok: false, error: "Could not create invite link." };
 
-  const url = absoluteUrl(`/invite/${token}`);
-  if (!url.startsWith("http")) {
-    return {
-      ok: false,
-      error:
-        "Set NEXT_PUBLIC_SITE_URL in Doppler so invite links are absolute (e.g. https://your-app.vercel.app).",
-    };
-  }
-
   revalidatePath("/settings");
-  return { ok: true, url, token, role };
-}
-
-/** @deprecated Prefer generateRoleInviteAction — kept for any leftover forms. */
-export async function createInviteLinkAction(formData: FormData) {
-  const role = String(formData.get("role") ?? "editor");
-  const result = await generateRoleInviteAction(role);
-  if (!result.ok) redirectWithError("/settings", result.error);
-  redirect(`/settings?invite=${encodeURIComponent(result.token)}&kind=role`);
+  return { ok: true, path: `/invite/${token}` };
 }
 
 export async function revokeInviteAction(formData: FormData) {
   const { supabase, budget, role: callerRole } = await requireBudget("admin");
   const inviteId = String(formData.get("invite_id") ?? "");
-  if (!inviteId) redirectWithError("/settings", "Invite required.");
+  if (!inviteId) redirectWithError("/settings/people", "Invite required.");
   const { data: invite } = await supabase
     .from("budget_invites")
     .select("role")
     .eq("id", inviteId)
     .eq("budget_id", budget.id)
     .maybeSingle();
-  if (!invite) redirectWithError("/settings", "Invite not found.");
+  if (!invite) redirectWithError("/settings/people", "Invite not found.");
   if (invite.role === "owner" && callerRole !== "owner") {
-    redirectWithError("/settings", "Only an owner can revoke an owner invite.");
+    redirectWithError("/settings/people", "Only an owner can revoke an owner invite.");
   }
   const { data: updated, error } = await supabase
     .from("budget_invites")
@@ -3170,84 +2798,12 @@ export async function revokeInviteAction(formData: FormData) {
     .eq("id", inviteId)
     .eq("budget_id", budget.id)
     .select("id");
-  if (error) redirectWithError("/settings", "Could not revoke invite.");
+  if (error) redirectWithError("/settings/people", "Could not revoke invite.");
   if (!updated?.length) {
-    redirectWithError("/settings", "Invite not found or already revoked.");
+    redirectWithError("/settings/people", "Invite not found or already revoked.");
   }
   revalidatePath("/settings");
-  redirect("/settings?notice=" + encodeURIComponent("Invite link revoked."));
-}
-
-export async function deleteInviteAction(formData: FormData) {
-  const { supabase, budget, role: callerRole } = await requireBudget("admin");
-  const inviteId = String(formData.get("invite_id") ?? "").trim();
-  if (!inviteId) redirectWithError("/settings", "Invite required.");
-
-  const { data: invite, error: lookupError } = await supabase
-    .from("budget_invites")
-    .select("id,role,revoked_at")
-    .eq("id", inviteId)
-    .eq("budget_id", budget.id)
-    .maybeSingle();
-
-  if (lookupError || !invite) {
-    redirectWithError("/settings", "Invite not found.");
-  }
-  if (invite.role === "owner" && callerRole !== "owner") {
-    redirectWithError("/settings", "Only an owner can delete an owner invite.");
-  }
-  if (!invite.revoked_at) {
-    redirectWithError(
-      "/settings",
-      "Revoke the invite first, then you can delete it from history.",
-    );
-  }
-
-  // Prefer RPC (bypasses missing DELETE RLS while still checking admin + revoked).
-  const rpc = await supabase.rpc("delete_revoked_budget_invite", {
-    p_invite_id: inviteId,
-  });
-
-  if (!rpc.error) {
-    revalidatePath("/settings");
-    redirect("/settings?notice=" + encodeURIComponent("Invite link deleted."));
-  }
-
-  // Fallback: direct delete (needs budget_invites DELETE policy).
-  const missingRpc = /could not find the function|schema cache|does not exist/i.test(
-    rpc.error.message,
-  );
-  if (!missingRpc) {
-    redirectWithError(
-      "/settings",
-      rpc.error.message.slice(0, 160) || "Could not delete invite.",
-    );
-  }
-
-  const { data: deleted, error } = await supabase
-    .from("budget_invites")
-    .delete()
-    .eq("id", inviteId)
-    .eq("budget_id", budget.id)
-    .select("id");
-
-  if (error) {
-    redirectWithError(
-      "/settings",
-      /policy|permission|rls|denied/i.test(error.message)
-        ? "Could not delete invite. Run the latest Supabase invite migrations."
-        : `Could not delete invite: ${error.message.slice(0, 160)}`,
-    );
-  }
-  if (!deleted?.length) {
-    redirectWithError(
-      "/settings",
-      "Could not delete invite. Run supabase/migrations/20260725010000_delete_revoked_invite_rpc.sql in Supabase.",
-    );
-  }
-
-  revalidatePath("/settings");
-  redirect("/settings?notice=" + encodeURIComponent("Invite link deleted."));
+  redirect("/settings/people?notice=" + encodeURIComponent("Invite link revoked."));
 }
 
 export async function acceptInviteAction(formData: FormData) {
@@ -3272,7 +2828,7 @@ export async function updateMemberRoleAction(formData: FormData) {
   const memberId = String(formData.get("member_id") ?? "");
   const role = String(formData.get("role") ?? "") as BudgetRole;
   if (!memberId || !["owner", "admin", "editor", "viewer"].includes(role)) {
-    redirectWithError("/settings", "Invalid member update.");
+    redirectWithError("/settings/people", "Invalid member update.");
   }
   const { data: target } = await supabase
     .from("budget_members")
@@ -3280,13 +2836,13 @@ export async function updateMemberRoleAction(formData: FormData) {
     .eq("id", memberId)
     .eq("budget_id", budget.id)
     .maybeSingle();
-  if (!target) redirectWithError("/settings", "Member not found.");
+  if (!target) redirectWithError("/settings/people", "Member not found.");
   if (
     callerRole !== "owner" &&
     (target.role === "owner" || role === "owner")
   ) {
     redirectWithError(
-      "/settings",
+      "/settings/people",
       "Only an owner can grant or change owner access.",
     );
   }
@@ -3298,7 +2854,7 @@ export async function updateMemberRoleAction(formData: FormData) {
       .eq("role", "owner");
     if ((count ?? 0) <= 1) {
       redirectWithError(
-        "/settings",
+        "/settings/people",
         "Transfer ownership before changing the last owner.",
       );
     }
@@ -3308,7 +2864,7 @@ export async function updateMemberRoleAction(formData: FormData) {
     .update({ role })
     .eq("id", memberId)
     .eq("budget_id", budget.id);
-  if (error) redirectWithError("/settings", "Could not update member role.");
+  if (error) redirectWithError("/settings/people", "Could not update member role.");
   revalidatePath("/settings");
 }
 
@@ -3316,9 +2872,9 @@ export async function removeMemberAction(formData: FormData) {
   const { supabase, user, budget, role: callerRole } =
     await requireBudget("admin");
   const memberUserId = String(formData.get("user_id") ?? "");
-  if (!memberUserId) redirectWithError("/settings", "Member required.");
+  if (!memberUserId) redirectWithError("/settings/people", "Member required.");
   if (memberUserId === user.id) {
-    redirectWithError("/settings", "Use Leave budget to remove yourself.");
+    redirectWithError("/settings/people", "Use Leave budget to remove yourself.");
   }
   const { data: target } = await supabase
     .from("budget_members")
@@ -3326,16 +2882,16 @@ export async function removeMemberAction(formData: FormData) {
     .eq("budget_id", budget.id)
     .eq("user_id", memberUserId)
     .maybeSingle();
-  if (!target) redirectWithError("/settings", "Member not found.");
+  if (!target) redirectWithError("/settings/people", "Member not found.");
   if (target.role === "owner" && callerRole !== "owner") {
-    redirectWithError("/settings", "Only an owner can remove another owner.");
+    redirectWithError("/settings/people", "Only an owner can remove another owner.");
   }
   const { error } = await supabase
     .from("budget_members")
     .delete()
     .eq("budget_id", budget.id)
     .eq("user_id", memberUserId);
-  if (error) redirectWithError("/settings", "Could not remove member.");
+  if (error) redirectWithError("/settings/people", "Could not remove member.");
   revalidatePath("/settings");
 }
 
@@ -3349,7 +2905,7 @@ export async function leaveBudgetAction() {
       .eq("role", "owner");
     if ((owners.data?.length ?? 0) <= 1) {
       redirectWithError(
-        "/settings",
+        "/settings/budget",
         "Transfer ownership before leaving as the only owner.",
       );
     }
@@ -3359,10 +2915,10 @@ export async function leaveBudgetAction() {
     .delete()
     .eq("budget_id", budget.id)
     .eq("user_id", user.id);
-  if (error) redirectWithError("/settings", "Could not leave budget.");
+  if (error) redirectWithError("/settings/budget", "Could not leave budget.");
   await supabase.from("profiles").update({ current_budget_id: null }).eq("id", user.id);
   revalidatePath("/", "layout");
-  redirect("/settings");
+  redirect("/budget");
 }
 
 function bankSyncConfigErrorMessage(error: unknown): string {
@@ -3396,7 +2952,7 @@ function bankSyncConfigErrorMessage(error: unknown): string {
 export async function disconnectPlaidItemAction(formData: FormData) {
   const { supabase, budget } = await requireBudget("admin");
   const itemId = String(formData.get("item_id") ?? "");
-  if (!itemId) redirectWithError("/settings", "Bank connection required.");
+  if (!itemId) redirectWithError("/settings/bank", "Bank connection required.");
 
   try {
     // Token ciphertext is not selectable via the user JWT; use service role after authz.
@@ -3440,72 +2996,81 @@ export async function disconnectPlaidItemAction(formData: FormData) {
       .eq("id", itemId)
       .eq("budget_id", budget.id);
 
-    if (error) redirectWithError("/settings", "Could not disconnect bank.");
+    if (error) redirectWithError("/settings/bank", "Could not disconnect bank.");
     revalidatePath("/settings");
     revalidatePath("/accounts");
-    redirect("/settings");
+    redirect("/settings/bank");
   } catch (error) {
     unstable_rethrow(error);
-    redirectWithError("/settings", bankSyncConfigErrorMessage(error));
+    redirectWithError("/settings/bank", bankSyncConfigErrorMessage(error));
   }
 }
 
+/** Sync one bank, or every connected bank when none is named. */
 export async function syncPlaidNowAction(formData: FormData) {
   const { budget } = await requireBudget("admin");
   const itemId = String(formData.get("item_id") ?? "");
-  if (!itemId) redirectWithError("/settings", "Bank connection required.");
+  const page = itemId ? "/settings/bank" : "/settings";
 
   try {
     const { createServiceClient } = await import("@/lib/supabase/admin");
     const admin = createServiceClient();
-    const { data: item, error } = await admin
+    let query = admin
       .from("plaid_items")
-      .select(
-        "id,budget_id,access_token_encrypted,sync_cursor,created_by,status,institution_name",
-      )
-      .eq("id", itemId)
+      .select("id,budget_id,access_token_encrypted,sync_cursor,created_by,institution_name")
       .eq("budget_id", budget.id)
-      .maybeSingle();
+      .neq("status", "disconnected");
+    if (itemId) query = query.eq("id", itemId);
+    const { data: items, error } = await query;
+    if (error || !items?.length) redirectWithError(page, "Bank connection not found.");
 
-    if (error || !item || item.status === "disconnected") {
-      redirectWithError("/settings", "Bank connection not found.");
-    }
-
-    const { manualSyncPlaidItem, formatManualSyncNotice } = await import(
-      "@/lib/plaid/sync"
+    const { manualSyncPlaidItem, formatManualSyncNotice } = await import("@/lib/plaid/sync");
+    const results = await Promise.all(
+      items.map(async (item) => {
+        const started = new Date().toISOString();
+        const result = await manualSyncPlaidItem(admin, item, {
+          mode: formData.get("full") === "1" ? "full" : "check",
+        });
+        await admin.from("sync_runs").insert({
+          budget_id: budget.id,
+          plaid_item_id: item.id,
+          source: "manual",
+          started_at: started,
+          finished_at: new Date().toISOString(),
+          inserted: result.inserted,
+          updated: result.updated,
+          errors: result.errors.length ? result.errors.join("\n").slice(0, 4000) : null,
+        });
+        return { name: item.institution_name || "Your bank", result };
+      }),
     );
-    const started = new Date().toISOString();
-    const result = await manualSyncPlaidItem(admin, item!, {
-      mode: formData.get("full") === "1" ? "full" : "check",
-    });
-    await admin.from("sync_runs").insert({
-      budget_id: budget.id,
-      plaid_item_id: item!.id,
-      source: "manual",
-      started_at: started,
-      finished_at: new Date().toISOString(),
-      inserted: result.inserted,
-      updated: result.updated,
-      errors: result.errors.length ? result.errors.join("\n").slice(0, 4000) : null,
-    });
 
     revalidatePath("/settings");
     revalidatePath("/accounts");
     revalidatePath("/transactions");
     revalidatePath("/budget");
-    if (result.errors.length) {
+    const failed = results.find(({ result }) => result.errors.length > 0);
+    if (failed) {
       redirectWithError(
-        "/settings",
-        bankSyncConfigErrorMessage(new Error(result.errors[0] || "Sync finished with errors.")),
+        page,
+        `${failed.name}: ${bankSyncConfigErrorMessage(new Error(failed.result.errors[0]))}`,
       );
     }
+    const total = results.map(({ result }) => result).reduce((sum, result) => ({
+      ...sum,
+      inserted: sum.inserted + result.inserted,
+      updated: sum.updated + result.updated,
+      pendingImported: sum.pendingImported + result.pendingImported,
+      skippedUnmapped: sum.skippedUnmapped + result.skippedUnmapped,
+      refreshRequested: sum.refreshRequested || result.refreshRequested,
+    }));
     redirect(
-      `/settings?notice=${encodeURIComponent(formatManualSyncNotice(result))}` +
-        (result.refreshRequested ? `&synced=${Date.now()}` : ""),
+      `${page}?notice=${encodeURIComponent(formatManualSyncNotice(total))}` +
+        (total.refreshRequested && !itemId ? `&synced=${Date.now()}` : ""),
     );
   } catch (error) {
     unstable_rethrow(error);
-    redirectWithError("/settings", bankSyncConfigErrorMessage(error));
+    redirectWithError(page, bankSyncConfigErrorMessage(error));
   }
 }
 

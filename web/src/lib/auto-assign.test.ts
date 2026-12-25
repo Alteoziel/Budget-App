@@ -1,311 +1,47 @@
 import assert from "node:assert/strict";
-import {
-  distributeByPercent,
-  distributeByPriority,
-  priorityNeedCents,
-} from "@/lib/auto-assign";
+import { assignRule, planAutoAssign, type AutoAssignRow } from "@/lib/auto-assign";
 
-{
-  const result = distributeByPercent(10000, [
-    {
-      categoryId: "a",
-      assignMode: "percent",
-      assignPercent: 50,
-      assignFixedCents: 0,
-      currentAssignedCents: 0,
-    },
-    {
-      categoryId: "b",
-      assignMode: "percent",
-      assignPercent: 30,
-      assignFixedCents: 0,
-      currentAssignedCents: 100,
-    },
-    {
-      categoryId: "c",
-      assignMode: "percent",
-      assignPercent: 20,
-      assignFixedCents: 0,
-      currentAssignedCents: 0,
-    },
-  ]);
-  assert.equal(result.error, undefined);
-  assert.equal(result.totalAdded, 10000);
-  const byId = Object.fromEntries(result.assignments.map((a) => [a.categoryId, a]));
-  assert.equal(byId.a.assignedCents, 5000);
-  assert.equal(byId.b.assignedCents, 3100);
-  assert.equal(byId.c.assignedCents, 2000);
-}
+const row = (categoryId: string, extra: Partial<AutoAssignRow> = {}): AutoAssignRow => ({
+  categoryId,
+  assignMode: "percent",
+  assignPercent: 0,
+  assignFixedCents: 0,
+  assignPriority: 0,
+  goalCents: null,
+  assignedCents: 0,
+  availableCents: 0,
+  ...extra,
+});
+const share = (id: string, assignPercent: number, extra = {}) => row(id, { assignPercent, ...extra });
+const fixed = (id: string, assignFixedCents: number) => row(id, { assignMode: "fixed", assignFixedCents });
+const goal = (id: string, assignPriority: number, goalCents: number, availableCents = 0) =>
+  row(id, { assignPriority, goalCents, availableCents });
+const added = (ready: number, rows: AutoAssignRow[]) =>
+  Object.fromEntries(planAutoAssign(ready, rows).assignments.map((a) => [a.categoryId, a.addedCents]));
 
-{
-  const result = distributeByPercent(100, [
-    {
-      categoryId: "a",
-      assignMode: "percent",
-      assignPercent: 33.33,
-      assignFixedCents: 0,
-      currentAssignedCents: 0,
-    },
-    {
-      categoryId: "b",
-      assignMode: "percent",
-      assignPercent: 33.33,
-      assignFixedCents: 0,
-      currentAssignedCents: 0,
-    },
-    {
-      categoryId: "c",
-      assignMode: "percent",
-      assignPercent: 33.34,
-      assignFixedCents: 0,
-      currentAssignedCents: 0,
-    },
-  ]);
-  assert.equal(result.totalAdded, 100);
-  assert.equal(
-    result.assignments.reduce((s, a) => s + a.addedCents, 0),
-    100,
-  );
-}
+// Shares add to what is already assigned and lose no cents.
+assert.deepEqual(added(10000, [share("a", 50), share("b", 30), share("c", 20)]), { a: 5000, b: 3000, c: 2000 });
+assert.equal(planAutoAssign(10000, [share("b", 30, { assignedCents: 100 })]).assignments[0]!.assignedCents, 3100);
+assert.equal(planAutoAssign(100, [share("a", 33.33), share("b", 33.33), share("c", 33.34)]).totalAdded, 100);
+assert.match(planAutoAssign(100, [share("a", 60), share("b", 50)]).error!, /110%/);
 
-{
-  const empty = distributeByPercent(0, [
-    {
-      categoryId: "a",
-      assignMode: "percent",
-      assignPercent: 100,
-      assignFixedCents: 0,
-      currentAssignedCents: 0,
-    },
-  ]);
-  assert.equal(empty.error, "Nothing ready to assign.");
-}
-
-{
-  const over = distributeByPercent(1000, [
-    {
-      categoryId: "a",
-      assignMode: "percent",
-      assignPercent: 60,
-      assignFixedCents: 0,
-      currentAssignedCents: 0,
-    },
-    {
-      categoryId: "b",
-      assignMode: "percent",
-      assignPercent: 50,
-      assignFixedCents: 0,
-      currentAssignedCents: 0,
-    },
-  ]);
-  assert.match(over.error ?? "", /max 100/);
-}
-
-{
-  const partial = distributeByPercent(10000, [
-    {
-      categoryId: "a",
-      assignMode: "percent",
-      assignPercent: 40,
-      assignFixedCents: 0,
-      currentAssignedCents: 0,
-    },
-  ]);
-  assert.equal(partial.totalAdded, 4000);
-  assert.equal(partial.assignments[0]?.assignedCents, 4000);
-}
-
-{
-  const mixed = distributeByPercent(10000, [
-    {
-      categoryId: "rent",
-      assignMode: "fixed",
-      assignPercent: 0,
-      assignFixedCents: 2500,
-      currentAssignedCents: 0,
-    },
-    {
-      categoryId: "food",
-      assignMode: "percent",
-      assignPercent: 50,
-      assignFixedCents: 0,
-      currentAssignedCents: 100,
-    },
-  ]);
-  assert.equal(mixed.error, undefined);
-  assert.equal(mixed.totalAdded, 7500);
-  const byId = Object.fromEntries(mixed.assignments.map((a) => [a.categoryId, a]));
-  assert.equal(byId.rent.addedCents, 2500);
-  assert.equal(byId.food.addedCents, 5000);
-  assert.equal(byId.food.assignedCents, 5100);
-}
-
-{
-  const tooMuch = distributeByPercent(3000, [
-    {
-      categoryId: "rent",
-      assignMode: "fixed",
-      assignPercent: 0,
-      assignFixedCents: 2000,
-      currentAssignedCents: 0,
-    },
-    {
-      categoryId: "food",
-      assignMode: "percent",
-      assignPercent: 50,
-      assignFixedCents: 0,
-      currentAssignedCents: 0,
-    },
-  ]);
-  assert.match(tooMuch.error ?? "", /only \$30\.00 is ready/);
-}
-
-{
-  const fixedOnly = distributeByPercent(5000, [
-    {
-      categoryId: "a",
-      assignMode: "fixed",
-      assignPercent: 0,
-      assignFixedCents: 1200,
-      currentAssignedCents: 50,
-    },
-  ]);
-  assert.equal(fixedOnly.totalAdded, 1200);
-  assert.equal(fixedOnly.assignments[0]?.assignedCents, 1250);
-}
-
-assert.equal(
-  priorityNeedCents({
-    goalCents: 10_000,
-    availableCents: 2_500,
-    assignFixedCents: 999,
-  }),
-  7_500,
+// Fixed first, then shares of the whole amount, then goals by order.
+assert.deepEqual(
+  added(10000, [goal("g2", 2, 9000), share("s", 10), fixed("f", 2500), goal("g1", 1, 4000, 1000)]),
+  { f: 2500, s: 1000, g1: 3000, g2: 3500 },
 );
-assert.equal(
-  priorityNeedCents({
-    goalCents: null,
-    availableCents: 0,
-    assignFixedCents: 1_200,
-  }),
-  1_200,
-);
-assert.equal(
-  priorityNeedCents({
-    goalCents: 5_000,
-    availableCents: 5_000,
-    assignFixedCents: 1_200,
-  }),
-  0,
-);
+// Not enough money: fill in list order and never go past what there is.
+assert.deepEqual(added(3000, [fixed("a", 2000), fixed("b", 2000), share("s", 50)]), { a: 2000, b: 1000 });
+// The same order number shares evenly, passing on what a full goal doesn't need.
+assert.deepEqual(added(1001, [goal("a", 1, 200), goal("b", 1, 5000), goal("c", 1, 5000)]), { a: 200, b: 401, c: 400 });
 
-{
-  // Fill priority 1 fully before priority 2.
-  const result = distributeByPriority(10_000, [
-    {
-      categoryId: "rent",
-      assignPriority: 1,
-      needCents: 7_000,
-      currentAssignedCents: 100,
-    },
-    {
-      categoryId: "fun",
-      assignPriority: 2,
-      needCents: 5_000,
-      currentAssignedCents: 0,
-    },
-  ]);
-  assert.equal(result.error, undefined);
-  assert.equal(result.totalAdded, 10_000);
-  const byId = Object.fromEntries(result.assignments.map((a) => [a.categoryId, a]));
-  assert.equal(byId.rent.addedCents, 7_000);
-  assert.equal(byId.rent.assignedCents, 7_100);
-  assert.equal(byId.fun.addedCents, 3_000);
-}
+assert.match(planAutoAssign(0, [share("a", 10)]).error!, /nothing left/i);
+assert.match(planAutoAssign(500, [row("a")]).error!, /Open a category/);
+assert.match(planAutoAssign(500, [goal("a", 1, 100, 100)]).error!, /already full/);
 
-{
-  // Same priority splits evenly until filled.
-  const result = distributeByPriority(10_000, [
-    {
-      categoryId: "a",
-      assignPriority: 1,
-      needCents: 8_000,
-      currentAssignedCents: 0,
-    },
-    {
-      categoryId: "b",
-      assignPriority: 1,
-      needCents: 8_000,
-      currentAssignedCents: 0,
-    },
-  ]);
-  assert.equal(result.totalAdded, 10_000);
-  const byId = Object.fromEntries(result.assignments.map((a) => [a.categoryId, a]));
-  assert.equal(byId.a.addedCents, 5_000);
-  assert.equal(byId.b.addedCents, 5_000);
-}
-
-{
-  // Uneven needs at the same priority: fill the smaller one, keep splitting.
-  const result = distributeByPriority(10_000, [
-    {
-      categoryId: "a",
-      assignPriority: 1,
-      needCents: 3_000,
-      currentAssignedCents: 0,
-    },
-    {
-      categoryId: "b",
-      assignPriority: 1,
-      needCents: 8_000,
-      currentAssignedCents: 0,
-    },
-  ]);
-  assert.equal(result.totalAdded, 10_000);
-  const byId = Object.fromEntries(result.assignments.map((a) => [a.categoryId, a]));
-  assert.equal(byId.a.addedCents, 3_000);
-  assert.equal(byId.b.addedCents, 7_000);
-}
-
-{
-  // Leftover cents that can’t cover everyone go out as evenly as possible.
-  const result = distributeByPriority(5, [
-    {
-      categoryId: "a",
-      assignPriority: 1,
-      needCents: 100,
-      currentAssignedCents: 0,
-    },
-    {
-      categoryId: "b",
-      assignPriority: 1,
-      needCents: 100,
-      currentAssignedCents: 0,
-    },
-    {
-      categoryId: "c",
-      assignPriority: 1,
-      needCents: 100,
-      currentAssignedCents: 0,
-    },
-  ]);
-  assert.equal(result.totalAdded, 5);
-  const byId = Object.fromEntries(result.assignments.map((a) => [a.categoryId, a]));
-  assert.equal(byId.a.addedCents, 2);
-  assert.equal(byId.b.addedCents, 2);
-  assert.equal(byId.c.addedCents, 1);
-}
-
-{
-  const empty = distributeByPriority(5_000, [
-    {
-      categoryId: "a",
-      assignPriority: 0,
-      needCents: 1_000,
-      currentAssignedCents: 0,
-    },
-  ]);
-  assert.match(empty.error ?? "", /Set AP/);
-}
+// Old settings that held several rules at once come down to one.
+assert.deepEqual(assignRule(row("a", { assignPercent: 10, assignPriority: 2, goalCents: 100 })), { kind: "goal", order: 2 });
+assert.deepEqual(assignRule(row("a", { assignPercent: 10, assignPriority: 2 })), { kind: "share", percent: 10 });
+assert.deepEqual(assignRule(row("a", { assignMode: "fixed", assignPercent: 10 })), { kind: "none" });
 
 console.log("auto-assign.test.ts: ok");

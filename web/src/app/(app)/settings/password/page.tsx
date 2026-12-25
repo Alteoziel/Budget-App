@@ -31,14 +31,14 @@ export default async function SettingsPasswordPage() {
           <>
             <p className="text-sm text-ink-600">
               For security, you can only set a new password after confirming the
-              link we email you. Request a fresh link from Settings, then open
+              link we email you. Request a fresh link from your account settings, then open
               it on this device.
             </p>
             <Link
-              href="/settings"
+              href="/settings/account"
               className="mt-4 inline-flex min-h-11 items-center rounded-xl bg-ink-900 px-4 py-2 text-sm font-bold text-sand-50"
             >
-              Back to Settings
+              Back to your account
             </Link>
           </>
         )}

@@ -50,20 +50,19 @@ export function PasskeySettings({
   return (
     <div className="space-y-3">
       <p className="text-sm text-ink-600">
-        Use Face ID, Touch ID, or a device PIN to sign in. You can always use
-        your email and password instead.
+        Sign in with your face, fingerprint or device PIN. Your password still works.
       </p>
 
       {loadError ? (
         <p className="text-sm font-semibold text-coral-500">{loadError}</p>
       ) : passkeys.length === 0 ? (
-        <p className="text-sm text-ink-600">No passkeys on this account yet.</p>
+        null
       ) : (
-        <ul className="divide-y divide-ink-900/5 rounded-xl border border-ink-900/10">
+        <ul className="divide-y divide-ink-900/5 ">
           {passkeys.map((passkey) => (
             <li
               key={passkey.id}
-              className="flex flex-wrap items-center justify-between gap-2 px-3 py-3 text-sm"
+              className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"
             >
               <div>
                 <p className="font-semibold text-ink-900">
@@ -95,7 +94,7 @@ export function PasskeySettings({
                     await refresh();
                   });
                 }}
-                className="min-h-11 touch-manipulation rounded-xl border border-coral-500/40 px-3 py-2 text-xs font-bold text-coral-500 disabled:opacity-60"
+                className="min-h-11 px-2 text-sm font-semibold text-coral-600 disabled:opacity-60"
               >
                 Remove
               </button>
@@ -129,9 +128,9 @@ export function PasskeySettings({
             }
           });
         }}
-        className="min-h-11 touch-manipulation rounded-xl bg-moss-500 px-4 py-2 text-sm font-bold text-sand-50 disabled:opacity-60"
+        className="min-h-11 rounded-lg bg-moss-500 px-4 text-sm font-semibold text-sand-50 disabled:opacity-60"
       >
-        {pending ? "Working…" : "Add passkey"}
+        {pending ? "Working…" : "Add a passkey"}
       </button>
 
       {actionMsg ? (

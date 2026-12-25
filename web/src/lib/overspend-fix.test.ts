@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import {
+  READY_TO_ASSIGN_TARGET_ID,
   allocateDonations,
-  groupAllocationsByTarget,
   overspendDonorSoftnessScore,
+  overspendTargets,
   rankOverspendDonors,
-  totalDonatedCents,
+  suggestTakes,
   totalShortfallCents,
-  validateOverspendTransferPlan,
   type OverspendDonorCandidate,
 } from "@/lib/overspend-fix";
 
@@ -21,7 +21,6 @@ const donations = [
   { categoryId: "groceries", categoryName: "Groceries", cents: 2000 },
   { categoryId: "fun", categoryName: "Fun", cents: 3000 },
 ];
-assert.equal(totalDonatedCents(donations), 5000);
 
 const { allocations, remainingCents, leftoverCents } = allocateDonations(
   targets,
@@ -43,10 +42,6 @@ assert.deepEqual(
   ],
 );
 
-const byTarget = groupAllocationsByTarget(allocations);
-assert.equal(byTarget.get("dining")!.length, 2);
-assert.equal(byTarget.get("gas")!.length, 1);
-
 // Underfunded case reports what is still missing.
 const short = allocateDonations(targets, [
   { categoryId: "fun", categoryName: "Fun", cents: 1000 },
@@ -62,33 +57,20 @@ const selfFund = allocateDonations(
 assert.equal(selfFund.allocations.length, 0);
 assert.equal(selfFund.remainingCents, 1000);
 
-const duplicateDonorPlan = validateOverspendTransferPlan(
+const short2 = overspendTargets(
   [
-    { categoryId: "fun", cents: 600 },
-    { categoryId: "fun", cents: 400 },
+    { categoryId: "a", categoryName: "A", availableCents: -500 },
+    { categoryId: "b", categoryName: "B", availableCents: 900 },
   ],
-  [{ fromCategoryId: "fun", toCategoryId: "gas", cents: 1001 }],
+  -200,
 );
-assert.equal(duplicateDonorPlan.ok, false);
-
-const unrelatedSourcePlan = validateOverspendTransferPlan(
-  [{ categoryId: "fun", cents: 1000 }],
-  [{ fromCategoryId: "groceries", toCategoryId: "gas", cents: 1000 }],
+assert.deepEqual(short2.map((t) => [t.categoryId, t.shortfallCents]), [["a", 500], [READY_TO_ASSIGN_TARGET_ID, 200]]);
+// Spare money is used first, and no more is taken than needed.
+assert.deepEqual(
+  [...suggestTakes(1000, 300, [{ categoryId: "b", availableCents: 500 }, { categoryId: "c", availableCents: 900 }])],
+  [[READY_TO_ASSIGN_TARGET_ID, 300], ["b", 500], ["c", 200]],
 );
-assert.equal(unrelatedSourcePlan.ok, false);
-
-const balancedPlan = validateOverspendTransferPlan(
-  [{ categoryId: "fun", cents: 1000 }],
-  [
-    { fromCategoryId: "fun", toCategoryId: "gas", cents: 600 },
-    { fromCategoryId: "fun", toCategoryId: "dining", cents: 400 },
-  ],
-);
-assert.equal(balancedPlan.ok, true);
-if (balancedPlan.ok) {
-  assert.equal(balancedPlan.donatedByCategory.get("fun"), 1000);
-  assert.equal(balancedPlan.allocatedBySource.get("fun"), 1000);
-}
+assert.deepEqual([...suggestTakes(400, -400, [{ categoryId: "b", availableCents: 500 }])], [["b", 400]]);
 
 const asOf = "2026-07-01";
 

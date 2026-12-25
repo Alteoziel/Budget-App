@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { usePlaidLink } from "react-plaid-link";
 
-export function PlaidLinkButton({ disabled }: { disabled?: boolean }) {
+export function PlaidLinkButton({ label: idleLabel }: { label: string }) {
   const router = useRouter();
   const [linkToken, setLinkToken] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -97,15 +97,15 @@ export function PlaidLinkButton({ disabled }: { disabled?: boolean }) {
     }
   }
 
-  const label = busy ? "Linking…" : loadingToken ? "Loading Plaid…" : "Connect bank";
+  const label = busy ? "Linking…" : loadingToken ? "Opening…" : idleLabel;
 
   return (
     <div className="space-y-2">
       <button
         type="button"
-        disabled={disabled || busy || loadingToken}
+        disabled={busy || loadingToken}
         onClick={() => void handleClick()}
-        className="min-h-11 w-full touch-manipulation rounded-2xl bg-ink-900 px-4 py-3 text-sm font-bold text-sand-50 disabled:opacity-50"
+        className="min-h-11 w-full rounded-lg bg-moss-500 px-4 text-sm font-semibold text-sand-50 disabled:opacity-50"
       >
         {label}
       </button>

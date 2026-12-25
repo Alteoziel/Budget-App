@@ -25,7 +25,7 @@ function resolveAsParam(raw: string | undefined): string | null {
 export default async function BudgetPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; assigned?: string; as?: string }>;
+  searchParams: Promise<{ error?: string; as?: string }>;
 }) {
   const params = await searchParams;
   const as = resolveAsParam(params.as);
@@ -143,7 +143,6 @@ export default async function BudgetPage({
     }
   }
   const groups = [...groupMap.values()];
-  const assignedCents = params.assigned ? Number(params.assigned) : null;
 
   return (
     <BudgetLiveView
@@ -154,11 +153,6 @@ export default async function BudgetPage({
       rows={rows}
       readyToAssignCents={readyToAssignCents}
       error={params.error}
-      assignedCents={
-        assignedCents != null && Number.isFinite(assignedCents)
-          ? assignedCents
-          : null
-      }
     />
   );
 }
