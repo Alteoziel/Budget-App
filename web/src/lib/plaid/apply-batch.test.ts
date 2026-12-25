@@ -86,4 +86,11 @@ const byExternalId = (...rows: ExistingBankRow[]) =>
   assert.equal(planPlaidWrites(incoming, renamed).updates.length, 1);
 }
 
+// An older pending copy never replaces the posted version.
+{
+  const { incoming } = collapsePlaidUpdate([txn("a", { pending: true, amount: 1 })], accounts);
+  const plan = planPlaidWrites(incoming, byExternalId(stored("plaid:a", { amount_cents: -4712 })));
+  assert.equal(plan.updates.length + plan.inserts.length, 0);
+}
+
 console.log("plaid/apply-batch.test.ts: ok");

@@ -1,3 +1,4 @@
+import { chunk } from "@/lib/supabase/batch";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 export type ChangeEntityType =
@@ -301,11 +302,15 @@ async function restoreCategoryDelete(
     ? snapshot.linked_transaction_ids.map(String).filter(Boolean)
     : [];
   if (linkedIds.length) {
-    await supabase
-      .from("transactions")
-      .update({ category_id: category.id })
-      .eq("budget_id", budgetId)
-      .in("id", linkedIds);
+    // Ids travel in the URL, so a long list has to go in parts.
+    for (const ids of chunk(linkedIds, 100)) {
+      const { error: linkError } = await supabase
+        .from("transactions")
+        .update({ category_id: category.id })
+        .eq("budget_id", budgetId)
+        .in("id", ids);
+      if (linkError) throw new Error(linkError.message);
+    }
   }
 }
 

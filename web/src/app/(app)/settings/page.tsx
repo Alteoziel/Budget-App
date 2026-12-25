@@ -168,7 +168,7 @@ export default async function SettingsPage({
     <AppShell title="Settings">
       <FlashError message={params.error} />
       <FlashError message={params.notice} tone="success" />
-      {params.synced ? <RequestBankFollowUp /> : null}
+      {params.synced ? <RequestBankFollowUp key={params.synced} /> : null}
 
       {canAdmin ? (
         <SettingsCategory

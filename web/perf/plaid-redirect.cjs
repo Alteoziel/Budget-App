@@ -7,7 +7,7 @@ if (!port) throw new Error("PERF_PLAID_PORT is required");
 const realRequest = https.request;
 https.request = function (options, ...rest) {
   const host = options && (options.hostname || options.host);
-  if (typeof host === "string" && host.endsWith("plaid.com")) {
+  if (host === "sandbox.plaid.com") {
     return http.request(
       { ...options, protocol: "http:", hostname: "127.0.0.1", host: "127.0.0.1", port, agent: undefined },
       ...rest,

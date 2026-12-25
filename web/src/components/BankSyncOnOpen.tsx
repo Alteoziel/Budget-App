@@ -4,7 +4,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useNotifyBudgetChange } from "@/components/BudgetRealtimeProvider";
 import { syncPlaidOnOpenAction } from "@/lib/actions";
-import { PLAID_OPEN_SYNC_DEBOUNCE_MS } from "@/lib/plaid/open-sync";
+import {
+  PLAID_OPEN_SYNC_DEBOUNCE_MS,
+  PLAID_RETRY_AFTER_MS,
+} from "@/lib/plaid/open-sync";
 
 type SyncStatus = "idle" | "syncing" | "done" | "error";
 
@@ -130,8 +133,11 @@ export function BankSyncOnOpen({
         }
 
         if (result.errors?.length) {
-          // Let the next open try again instead of waiting out the hour.
-          writeLastClientSyncAt(budgetId, 0);
+          // Try again after a few minutes instead of waiting out the hour.
+          writeLastClientSyncAt(
+            budgetId,
+            now - PLAID_OPEN_SYNC_DEBOUNCE_MS + PLAID_RETRY_AFTER_MS,
+          );
           setStatus("error");
         } else {
           setStatus("done");

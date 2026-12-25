@@ -1,7 +1,7 @@
 // Boots a throwaway copy of the whole stack: Postgres + PostgREST + fake auth + fake Plaid + the built app.
 import { execFileSync, spawn } from "node:child_process";
 import { createCipheriv, createHash, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,8 +10,9 @@ import { buildHousehold, householdSql } from "./seed.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const PORTS = { pg: 55432, rest: 55433, supabase: 55434, plaid: 55435, app: 55436 };
-const SECRET = "perf-lab-secret-that-is-only-used-for-fake-data";
-const ENCRYPTION_KEY = "perf-lab-encryption-key";
+// Fresh for every run; nothing here outlives the throwaway stack.
+const SECRET = randomBytes(32).toString("hex");
+const ENCRYPTION_KEY = randomBytes(32).toString("hex");
 
 export function labEnv() {
   return {
@@ -80,13 +81,16 @@ export async function startLab({ dbLatencyMs, plaidDelays, startApp = true, appD
     };
     seed();
 
-    const conf = path.join(dir, "postgrest.conf");
-    writeFileSync(conf, [
-      `db-uri = "postgres://authenticator:lab@127.0.0.1:${PORTS.pg}/postgres"`,
-      'db-schemas = "public"', 'db-anon-role = "anon"', `jwt-secret = "${SECRET}"`,
-      `server-port = ${PORTS.rest}`, "db-max-rows = 1000", "db-pool = 20", // 1000 = Supabase default
-    ].join("\n"));
-    const rest = spawn(postgrest, [conf], { stdio: "ignore" });
+    const rest = spawn(postgrest, [], { stdio: "ignore", env: {
+      PATH: process.env.PATH,
+      PGRST_DB_URI: `postgres://authenticator:lab@127.0.0.1:${PORTS.pg}/postgres`,
+      PGRST_DB_SCHEMAS: "public",
+      PGRST_DB_ANON_ROLE: "anon",
+      PGRST_JWT_SECRET: SECRET,
+      PGRST_SERVER_PORT: String(PORTS.rest),
+      PGRST_DB_MAX_ROWS: "1000", // Supabase's default
+      PGRST_DB_POOL: "20",
+    } });
     rest.on("error", () => console.error("PostgREST not found. Install it or set POSTGREST_BIN (see perf/README.md)."));
     children.push(rest);
     await waitFor(`http://127.0.0.1:${PORTS.rest}/`, "PostgREST", (s) => s === 200);

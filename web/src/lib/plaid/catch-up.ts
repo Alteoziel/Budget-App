@@ -1,8 +1,10 @@
 import { createServiceClient } from "@/lib/supabase/admin";
 import { plaidConfigured } from "@/lib/plaid/client";
 import {
+  blocksOpenSync,
   formatOpenSyncNotice,
   PLAID_OPEN_SYNC_DEBOUNCE_MS,
+  type RecentRun,
 } from "@/lib/plaid/open-sync";
 import {
   formatManualSyncNotice,
@@ -62,18 +64,14 @@ export async function forceSyncPlaidForBudget(
   try {
     const supabase = createServiceClient();
 
-    const { data: recent, error: recentError } = await supabase
+    const { data: recentRuns, error: recentError } = await supabase
       .from("sync_runs")
-      .select("id,started_at")
+      .select("started_at,finished_at,errors,source")
       .eq("budget_id", budgetId)
-      .gte(
-        "started_at",
-        new Date(
-          Date.now() -
-            (options.followUp ? FOLLOW_UP_WINDOW_MS : PLAID_OPEN_SYNC_DEBOUNCE_MS),
-        ).toISOString(),
-      )
-      .limit(1);
+      .gte("started_at", new Date(Date.now() - PLAID_OPEN_SYNC_DEBOUNCE_MS).toISOString())
+      .order("started_at", { ascending: false })
+      .limit(50);
+    const recent = (recentRuns ?? []) as RecentRun[];
     if (recentError) {
       console.error("[plaid-open-sync] recent check failed", recentError.message);
       return {
@@ -83,7 +81,13 @@ export async function forceSyncPlaidForBudget(
       };
     }
     if (options.followUp) {
-      if (!recent?.length) return { skipped: true, reason: "Nothing to follow up" };
+      // One follow-up per sync, and only while that sync is recent.
+      const latest = recent[0];
+      const allowed =
+        latest != null &&
+        latest.source !== "catchup" &&
+        Date.now() - Date.parse(latest.started_at) < FOLLOW_UP_WINDOW_MS;
+      if (!allowed) return { skipped: true, reason: "Nothing to follow up" };
       const pulled = await syncAllActivePlaidItems(supabase, {
         source: "catchup",
         budgetId,
@@ -91,7 +95,7 @@ export async function forceSyncPlaidForBudget(
       });
       return { skipped: false, ...pulled, notice: formatOpenSyncNotice(pulled) };
     }
-    if (recent && recent.length > 0) {
+    if (recent.some((run) => blocksOpenSync(run))) {
       return {
         skipped: true,
         reason: "Recent sync already in progress or finished",

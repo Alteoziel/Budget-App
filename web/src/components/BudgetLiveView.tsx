@@ -355,7 +355,7 @@ export function BudgetLiveView({
         )}
       </section>
 
-      {organizing || allGroups.length === 0 ? (
+      {organizing || groups.length === 0 ? (
         <section className="card-surface mt-4 rounded-2xl px-4 pb-4 pt-3">
           <h2 className="text-base font-bold text-ink-900">Add a category</h2>
           <AddCategoryForm groups={allGroups} />

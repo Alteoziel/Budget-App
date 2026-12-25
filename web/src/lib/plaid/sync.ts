@@ -39,8 +39,8 @@ export type ManualSyncResult = SyncResult & {
 
 export type EnsureAccountsResult = {
   linked: number;
-  /** Accounts that had no mapping (or a different one) before this call. */
-  newlyLinked: number;
+  /** Plaid ids of accounts that had no mapping (or a different one) before. */
+  newlyLinked: string[];
   plaidAccountCount: number;
   errors: string[];
 };
@@ -73,9 +73,14 @@ export type SyncPlaidItemOptions = {
   /**
    * Start from an empty cursor so Plaid re-sends the full available window.
    * Slow, and it brings back bank transactions the user deleted, so this is
-   * only for newly linked accounts and the explicit "Re-check full history".
+   * only for the explicit "Re-check full history".
    */
   resetCursor?: boolean;
+  /**
+   * Read the full history of just these Plaid accounts and leave the cursor
+   * alone, so the other accounts' next update is not skipped.
+   */
+  backfillAccounts?: string[];
 };
 
 function emptySyncResult(): SyncResult {
@@ -205,10 +210,13 @@ export async function syncPlaidItem(
   const accountByPlaid = new Map(
     (maps ?? []).map((m) => [m.plaid_account_id as string, m.account_id as string]),
   );
+  const backfill = options.backfillAccounts
+    ? new Set(options.backfillAccounts)
+    : null;
 
   // Keep the cursor that started this update so MUTATION_DURING_PAGINATION can
   // restart the entire page loop (not the failed page alone).
-  const originalCursor = options.resetCursor
+  const originalCursor = options.resetCursor || backfill
     ? undefined
     : (item.sync_cursor ?? undefined);
 
@@ -247,8 +255,10 @@ export async function syncPlaidItem(
       userId: item.created_by,
       accountByPlaid,
       loadPayeeMemory: () => loadPayeeCategoryMemory(supabase, item.budget_id),
-      changed: [...batch.added, ...batch.modified],
-      removed: batch.removed,
+      changed: [...batch.added, ...batch.modified].filter(
+        (txn) => !backfill || backfill.has(txn.account_id),
+      ),
+      removed: backfill ? [] : batch.removed,
       replay: originalCursor === undefined,
     });
     result.inserted += applied.inserted;
@@ -260,7 +270,7 @@ export async function syncPlaidItem(
     // Keep the old cursor while an account is unlinked, so its transactions
     // are offered again once it is linked instead of being lost.
     const nextCursor =
-      applied.skippedUnmapped > 0 ? (item.sync_cursor ?? null) : batch.nextCursor;
+      applied.skippedUnmapped > 0 || backfill ? (item.sync_cursor ?? null) : batch.nextCursor;
     const { error: cursorErr } = await supabase
       .from("plaid_items")
       .update({
@@ -293,6 +303,21 @@ export async function syncPlaidItem(
   }
 
   return result;
+}
+
+/**
+ * Connections made before the site address was configured notify an old
+ * deployment. Point them at the live site.
+ */
+async function repairWebhook(
+  client: ReturnType<typeof getPlaidClient>,
+  accessToken: string,
+  current: string | null | undefined,
+): Promise<void> {
+  if (process.env.VERCEL_ENV !== "production") return;
+  const webhook = `${siteOrigin()}/api/plaid/webhook`;
+  if (current === webhook) return;
+  await client.itemWebhookUpdate({ access_token: accessToken, webhook });
 }
 
 export type SyncItemNowOptions = {
@@ -341,7 +366,7 @@ export async function manualSyncPlaidItem(
     return result;
   }
 
-  async function linkAccounts(): Promise<number> {
+  async function linkAccounts(): Promise<string[]> {
     try {
       const linked = await ensureLocalAccountsForItem(supabase, {
         budgetId: item.budget_id,
@@ -359,7 +384,7 @@ export async function manualSyncPlaidItem(
       result.accountLinkErrors.push(
         plaidErrorMessage(e, "Could not refresh linked accounts."),
       );
-      return 0;
+      return [];
     }
   }
 
@@ -374,17 +399,26 @@ export async function manualSyncPlaidItem(
       // cursor did not move, so the second pass includes what was skipped.
       first.skippedUnmapped = 0;
       mergeSyncResults(result, first);
-      await linkAccounts();
-      mergeSyncResults(result, await syncPlaidItem(supabase, item));
+      await readAfterLinking(await linkAccounts());
       return;
     }
     const newlyLinked = await linkAccounts();
-    mergeSyncResults(
-      result,
-      await syncPlaidItem(supabase, item, {
-        resetCursor: mode === "full" || newlyLinked > 0,
-      }),
-    );
+    if (mode === "full") {
+      mergeSyncResults(result, await syncPlaidItem(supabase, item, { resetCursor: true }));
+      return;
+    }
+    await readAfterLinking(newlyLinked);
+  }
+
+  /** A newly linked account needs its past too, not only what comes next. */
+  async function readAfterLinking(newlyLinked: string[]): Promise<void> {
+    if (newlyLinked.length > 0 && item.sync_cursor) {
+      mergeSyncResults(
+        result,
+        await syncPlaidItem(supabase, item, { backfillAccounts: newlyLinked }),
+      );
+    }
+    mergeSyncResults(result, await syncPlaidItem(supabase, item));
   }
 
   async function readBankStatus(): Promise<void> {
@@ -392,12 +426,7 @@ export async function manualSyncPlaidItem(
       const { data } = await client.itemGet({ access_token: accessToken });
       result.plaidLastSuccessfulUpdate =
         data.status?.transactions?.last_successful_update ?? null;
-      // Connections made before the site address was configured notify an old
-      // deployment. Point them at the live site.
-      const webhook = `${siteOrigin()}/api/plaid/webhook`;
-      if (process.env.VERCEL_ENV === "production" && data.item.webhook !== webhook) {
-        await client.itemWebhookUpdate({ access_token: accessToken, webhook });
-      }
+      await repairWebhook(client, accessToken, data.item.webhook);
     } catch {
       // Diagnostic only.
     }
@@ -554,7 +583,7 @@ export async function ensureLocalAccountsForItem(
   const plaidAccounts = accountsRes.data.accounts ?? [];
   const result: EnsureAccountsResult = {
     linked: 0,
-    newlyLinked: 0,
+    newlyLinked: [],
     plaidAccountCount: plaidAccounts.length,
     errors: [],
   };
@@ -740,7 +769,7 @@ export async function ensureLocalAccountsForItem(
     mapByPlaidId.set(account.account_id, accountId);
     mappedAccountIds.add(accountId);
     result.linked += 1;
-    result.newlyLinked += 1;
+    result.newlyLinked.push(account.account_id);
   }
 
   if (result.linked === 0 && result.errors.length === 0) {
@@ -825,6 +854,16 @@ export async function syncAllActivePlaidItems(
       .maybeSingle();
 
     const result = await syncPlaidItemWithRetry(supabase, item, retries);
+    if (source === "cron" && result.errors.length === 0) {
+      try {
+        const client = getPlaidClient();
+        const accessToken = decryptSecret(item.access_token_encrypted);
+        const { data } = await client.itemGet({ access_token: accessToken });
+        await repairWebhook(client, accessToken, data.item.webhook);
+      } catch {
+        // Tomorrow's run tries again; the sync itself succeeded.
+      }
+    }
     inserted += result.inserted;
     updated += result.updated;
     removed += result.removed;

@@ -1308,14 +1308,18 @@ export async function categoryAmountAction(formData: FormData) {
     if (cents === null || cents < 0) {
       budgetError(month, "Enter a valid dollar amount.");
     }
-    const { error } = await supabase
+    const target = supabase
       .from("categories")
-      .update({
-        assign_mode: cents > 0 ? "fixed" : "percent",
-        assign_fixed_cents: cents,
-      })
+      .update(
+        cents > 0
+          ? { assign_mode: "fixed", assign_fixed_cents: cents }
+          : // Off means off: don't fall back to a percentage from long ago.
+            { assign_mode: "percent", assign_percent: 0, assign_fixed_cents: 0 },
+      )
       .eq("budget_id", budget.id)
       .eq("id", categoryId);
+    // Clearing the fixed amount is a no-op when a percentage is in use.
+    const { error } = await (cents > 0 ? target : target.eq("assign_mode", "fixed"));
     if (error) {
       budgetError(
         month,
@@ -3497,7 +3501,7 @@ export async function syncPlaidNowAction(formData: FormData) {
     }
     redirect(
       `/settings?notice=${encodeURIComponent(formatManualSyncNotice(result))}` +
-        (result.refreshRequested ? "&synced=1" : ""),
+        (result.refreshRequested ? `&synced=${Date.now()}` : ""),
     );
   } catch (error) {
     unstable_rethrow(error);

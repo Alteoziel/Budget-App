@@ -100,6 +100,8 @@ export function planPlaidWrites(
       continue;
     }
     // Re-reading old history must not undo edits made in the app since then.
+    // An overlapping sync may already have stored the posted version.
+    if (row.cleared && !txn.cleared) continue;
     if (options.replay && row.cleared && row.external_id === txn.externalId) continue;
     if (
       row.amount_cents !== txn.amountCents ||
@@ -149,28 +151,46 @@ type InsertedRow = {
   occurred_on: string;
 };
 
-async function insertRows(
+const MAX_INSERT_ATTEMPTS = 5;
+
+/**
+ * Insert new transactions. If an overlapping sync stored some of them first,
+ * read those rows back and compare again, so the newer version still wins.
+ */
+async function insertTransactions(
   supabase: SupabaseClient,
-  rows: Array<Record<string, unknown>>,
-): Promise<InsertedRow[]> {
+  budgetId: string,
+  txns: IncomingTxn[],
+  replay: boolean,
+  toRow: (txn: IncomingTxn) => Record<string, unknown>,
+): Promise<{
+  inserted: InsertedRow[];
+  updates: Array<{ id: string; txn: IncomingTxn }>;
+}> {
   const inserted: InsertedRow[] = [];
-  for (const part of chunk(rows, INSERT_CHUNK)) {
-    const { data, error } = await supabase
-      .from("transactions")
-      .insert(part)
-      .select("id,account_id,amount_cents,occurred_on");
-    if (!error) {
-      inserted.push(...((data ?? []) as InsertedRow[]));
-      continue;
+  const updates: Array<{ id: string; txn: IncomingTxn }> = [];
+  for (const part of chunk(txns, INSERT_CHUNK)) {
+    let waiting = part;
+    for (let attempt = 1; waiting.length > 0; attempt += 1) {
+      const { data, error } = await supabase
+        .from("transactions")
+        .insert(waiting.map(toRow))
+        .select("id,account_id,amount_cents,occurred_on");
+      if (!error) {
+        inserted.push(...((data ?? []) as InsertedRow[]));
+        break;
+      }
+      if (!isDuplicate(error) || attempt === MAX_INSERT_ATTEMPTS) throw error;
+      const plan = planPlaidWrites(
+        waiting,
+        await loadExisting(supabase, budgetId, waiting),
+        { replay },
+      );
+      updates.push(...plan.updates);
+      waiting = plan.inserts;
     }
-    if (!isDuplicate(error)) throw error;
-    if (part.length === 1) continue;
-    // Another sync stored some of these first. Halve until only those are skipped.
-    const middle = Math.ceil(part.length / 2);
-    inserted.push(...(await insertRows(supabase, part.slice(0, middle))));
-    inserted.push(...(await insertRows(supabase, part.slice(middle))));
   }
-  return inserted;
+  return { inserted, updates };
 }
 
 /** Write one complete Plaid update using a handful of batched requests. */
@@ -199,9 +219,12 @@ export async function applyPlaidUpdate(
   let insertedRows: InsertedRow[] = [];
   if (inserts.length > 0) {
     const memory = await args.loadPayeeMemory();
-    insertedRows = await insertRows(
+    const result = await insertTransactions(
       supabase,
-      inserts.map((txn) => ({
+      args.budgetId,
+      inserts,
+      args.replay,
+      (txn) => ({
         user_id: args.userId,
         budget_id: args.budgetId,
         account_id: txn.accountId,
@@ -212,8 +235,10 @@ export async function applyPlaidUpdate(
         amount_cents: txn.amountCents,
         cleared: txn.cleared,
         external_id: txn.externalId,
-      })),
+      }),
     );
+    insertedRows = result.inserted;
+    updates.push(...result.updates);
   }
 
   await mapWithLimit(updates, PARALLEL_REQUESTS, async ({ id, txn }) => {

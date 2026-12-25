@@ -43,11 +43,12 @@ type PageableQuery = {
  * Read every matching row, not just the first 1,000.
  *
  * `build` must return a fresh select each time and pass its argument through as
- * the select options, so the first page can also report the total count. Later
- * pages are then fetched together.
+ * the select options, so every page reports the total count. After the first,
+ * pages are fetched together.
  */
 export async function fetchAllRows<T>(
-  build: (options?: { count: "exact" }) => PageableQuery,
+  build: (options: { count: "exact" }) => PageableQuery,
+  attempt = 1,
 ): Promise<{ data: T[]; error: { message: string } | null }> {
   const first = await build({ count: "exact" }).order("id").range(0, PAGE_SIZE - 1);
   if (first.error) return { data: [], error: first.error };
@@ -60,10 +61,13 @@ export async function fetchAllRows<T>(
   const starts: number[] = [];
   for (let from = step; from < total; from += step) starts.push(from);
   const pages = await mapWithLimit(starts, 6, async (from) =>
-    build().order("id").range(from, from + step - 1),
+    build({ count: "exact" }).order("id").range(from, from + step - 1),
   );
   for (const page of pages) {
     if (page.error) return { data: [], error: page.error };
+    // Rows were added or removed while reading, so pages may overlap or miss
+    // some. Money totals depend on this: start over rather than guess.
+    if (page.count !== total && attempt < 4) return fetchAllRows(build, attempt + 1);
     rows.push(...((page.data ?? []) as T[]));
   }
   return { data: rows, error: null };

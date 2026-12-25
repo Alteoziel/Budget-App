@@ -9,15 +9,27 @@ const STALE_AFTER_MS = 30_000;
 
 /**
  * The service worker opens the app from a saved copy of the page, which can be
- * days old. Load current numbers right after that copy is on screen.
+ * days old, and a phone can keep the app asleep for hours and miss live
+ * updates. In both cases, load current numbers when the user is looking.
  */
 function StaleScreenRefresh({ renderedAt }: { renderedAt: number }) {
   const router = useRouter();
-  const checked = useRef(false);
+  const freshAt = useRef(0);
   useEffect(() => {
-    if (checked.current) return;
-    checked.current = true;
-    if (Date.now() - renderedAt > STALE_AFTER_MS) router.refresh();
+    freshAt.current = Math.max(freshAt.current, renderedAt);
+    const refreshIfStale = () => {
+      if (document.visibilityState !== "visible") return;
+      if (Date.now() - freshAt.current < STALE_AFTER_MS) return;
+      freshAt.current = Date.now();
+      router.refresh();
+    };
+    refreshIfStale();
+    document.addEventListener("visibilitychange", refreshIfStale);
+    window.addEventListener("focus", refreshIfStale);
+    return () => {
+      document.removeEventListener("visibilitychange", refreshIfStale);
+      window.removeEventListener("focus", refreshIfStale);
+    };
   }, [renderedAt, router]);
   return null;
 }

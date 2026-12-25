@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import {
-  getCurrentUser,
   resolveActiveBudget,
   roleAtLeast,
 } from "@/lib/budget-context";
@@ -18,7 +17,9 @@ export const dynamic = "force-dynamic";
 /** Compact JSON snapshot used for offline browsing on the device. */
 export async function GET() {
   const supabase = await createClient();
-  const user = await getCurrentUser();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
   if (!user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }

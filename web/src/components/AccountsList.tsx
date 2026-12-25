@@ -93,7 +93,7 @@ export function AccountsList({ accounts }: { accounts: AccountRow[] }) {
         </li>
       ))}
     </ul>
-    {accounts.length > 1 ? (
+    {accounts.length > 1 || accounts.some((a) => !a.include_in_total) ? (
       <button
         type="button"
         aria-pressed={choosing}

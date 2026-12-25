@@ -4,7 +4,7 @@ import { chunk, fetchAllRows, mapWithLimit } from "@/lib/supabase/batch";
 /** Behaves like PostgREST: never returns more than `cap` rows. */
 function fakeTable(total: number, cap: number) {
   const requests: number[] = [];
-  const build = (options?: { count: "exact" }) => ({
+  const build = () => ({
     order: () => ({
       range: async (from: number, to: number) => {
         requests.push(from);
@@ -12,7 +12,7 @@ function fakeTable(total: number, cap: number) {
         return {
           data: Array.from({ length: size }, (_, i) => ({ id: from + i })),
           error: null,
-          count: options ? total : null,
+          count: total,
         };
       },
     }),
