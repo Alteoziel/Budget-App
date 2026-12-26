@@ -59,8 +59,8 @@ export function InsightsView({ dataset }: { dataset: InsightsDataset }) {
     [dataset, index, groupBy],
   );
   // These look ahead from today, so they only go with the current month.
-  const pace = useMemo(() => spendingPace(dataset), [dataset]);
   const regular = useMemo(() => regularPayments(dataset), [dataset]);
+  const pace = useMemo(() => spendingPace(dataset, regular), [dataset, regular]);
   const cushion = useMemo(() => findCushion(dataset), [dataset]);
 
   function step(to: number) {
@@ -105,7 +105,7 @@ export function InsightsView({ dataset }: { dataset: InsightsDataset }) {
     setAllRegular(false);
     setDetails({
       title: item.name,
-      subtitle: item.every === "year" ? "Every year" : "Every month",
+      subtitle: `Every ${item.every}`,
       txns: item.txns,
     });
   }
@@ -305,7 +305,7 @@ export function InsightsView({ dataset }: { dataset: InsightsDataset }) {
           onClose={() => setAllRegular(false)}
         >
           <p className="pb-1 text-sm text-ink-600">
-            Found from payments that repeat. One that stops is dropped after it is ten days late.
+            Found from payments that repeat, so a new one takes a few months to show up. One that stops drops off by itself.
           </p>
           <ul className="row-divide">
             {regular.map((item) => (

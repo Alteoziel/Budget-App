@@ -95,7 +95,7 @@ export function RegularCard({
     <section className={card}>
       <h2 className={heading}>Regular payments</h2>
       <p className="text-[13px] text-ink-600">
-        About {wholeDollars(monthlyCents)} a month in bills and subscriptions
+        About {wholeDollars(monthlyCents)} a month in payments that repeat
       </p>
       {soon.length + raised.length > 0 ? (
         <ul className="mt-1">
@@ -141,7 +141,7 @@ export function PaymentRow({
           <span className="block truncate font-semibold text-ink-900">{item.name}</span>
           <span className="block text-[13px] text-ink-600">
             {due}
-            {item.every === "year" ? ", once a year" : ""}
+            {item.every === "month" ? "" : `, every ${item.every}`}
           </span>
           {item.upCents > 0 ? (
             <span className="block text-[13px] font-semibold text-coral-600">

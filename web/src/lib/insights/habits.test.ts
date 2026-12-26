@@ -10,7 +10,7 @@ import {
   placeTotals,
   placeTransactions,
   regularPayments,
-  spendingPace,
+  spendingPace as paceOf,
 } from "@/lib/insights/habits";
 
 const accounts = [
@@ -19,6 +19,7 @@ const accounts = [
   { id: "old", name: "Hidden", account_type: "savings", include_in_total: false },
 ];
 const categories = [{ id: "food", name: "Groceries" }, { id: "fun", name: "Fun" }];
+const spendingPace = (data: ReturnType<typeof build>) => paceOf(data, regularPayments(data));
 let n = 0;
 const row = (date: string, dollars: number, payee = "Shop", extra: Partial<LedgerRow> = {}): LedgerRow => ({
   id: `t${(n += 1)}`, account_id: "chk", category_id: null, amount_cents: Math.round(dollars * 100),
@@ -64,9 +65,26 @@ const food = { category_id: "food" };
   assert.equal(categoryChanges(build([...rent, row("2026-09-02", -1, "Bus")], "2026-09-08"), 4)[0]!.diffCents, -100000);
   assert.equal(spendingPace(build(rent, "2026-09-04")), null);
 }
+// Late, early and already-entered bills don't bend the forecast.
+{
+  const usual = (day: string) => months(4, 8).flatMap((m) => [row(`${m}-${day}`, -1200, "Maple Rent"), row(`${m}-03`, -200, "Shop", food), row(`${m}-29`, -600, "Shop", food)]);
+  const late = spendingPace(build([...usual("05"), row("2026-09-03", -200, "Shop", food)], "2026-09-07"))!;
+  assert.deepEqual(late, { spentCents: 20000, usualByNowCents: 20000, expectedCents: 200000 });
+  const early = spendingPace(build([...usual("28"), row("2026-09-03", -200, "Shop", food), row("2026-09-25", -1200, "Maple Rent")], "2026-09-26"))!;
+  assert.deepEqual(early, { spentCents: 140000, usualByNowCents: 140000, expectedCents: 200000 });
+  const ahead = spendingPace(build([...usual("05"), row("2026-09-05", -1200, "Maple Rent"), row("2026-09-28", -500, "Shop", food)], "2026-09-10"))!;
+  assert.deepEqual([ahead.spentCents, ahead.expectedCents], [120000, 200000]); // the $200 shop hasn’t come yet
+}
+// Sorting transactions isn't spending more, and not having sorted isn't spending less.
+{
+  const none = months(5, 8).map((m) => row(`${m}-04`, -600, "Market"));
+  assert.deepEqual(categoryChanges(build([...none, row("2026-09-04", -600, "Market", food)]), 4), []);
+  const sorted = months(5, 8).map((m) => row(`${m}-04`, -600, "Market", food));
+  assert.deepEqual(categoryChanges(build([...sorted, row("2026-09-04", -600, "Market")]), 4), []);
+}
 // On the last day of a short month nothing more is expected.
 {
-  const past = months(5, 8).map((m) => row(`${m}-31`.replace("06-31", "06-30"), -50));
+  const past = months(5, 8).map((m, i) => row(`${m}-31`.replace("06-31", "06-30"), -[20, 90, 45, 160][i]!));
   assert.equal(spendingPace(build([...past, row("2026-09-03", -10)], "2026-09-30"))!.expectedCents, 1000);
 }
 
@@ -117,6 +135,32 @@ assert.equal(placeKey("1234"), "1234");
   assert.deepEqual(only(each("05", [16, 16, 18, 18, 18, 18], "Reel")), [[1800, false, 0]]);
   // Two like purchases a year apart at a shop you use anyway aren't a yearly bill.
   assert.deepEqual(only([row("2025-10-01", -28, "Pharmacy"), row("2026-01-09", -51, "Pharmacy"), row("2026-02-20", -9, "Pharmacy"), row("2024-10-01", -28, "Pharmacy")]), []);
+  // Not bills: meals out, a monthly big shop, cash, checks to different people.
+  const dated = (payee: string, list: Array<[string, number]>) => only(list.map(([on, dollars]) => row(on, -dollars, payee)));
+  assert.deepEqual(dated("Olive Garden", [["2026-06-20", 42], ["2026-07-19", 55], ["2026-08-22", 38]]), []);
+  assert.deepEqual(dated("Costco", [["2026-04-04", 160], ["2026-05-09", 250], ["2026-06-13", 190], ["2026-07-11", 240], ["2026-08-15", 205], ["2026-09-12", 180]]), []);
+  assert.deepEqual(only(months(4, 9).map((m, i) => row(`${m}-02`, -(800 + i * 80), `CHECK #${1001 + i}`))), []);
+  assert.deepEqual(dated("Flowers", [["2025-09-10", 80], ["2026-09-08", 95]]), []);
+  // Rent paid by check at a fixed price is.
+  assert.deepEqual(only(months(4, 9).map((m, i) => row(`${m}-02`, -800, `CHECK #${1001 + i}`))), [[80000, false, 0]]);
+  // Split on one day, an extra small charge, an extra equal payment.
+  assert.deepEqual(only([...each("01", 1200, "Rent"), ...each("01", 900, "Rent")]), [[210000, false, 0]]);
+  assert.deepEqual(only([...each("10", 15, "Netflix"), row("2026-09-11", -8, "Netflix")]), [[1500, false, 0]]);
+  assert.deepEqual(only([...each("01", 700, "Rent"), row("2026-07-15", -700, "Rent")]), [[70000, false, 0]]);
+  // Bills that vary show their average, never “went up”.
+  assert.deepEqual(only(each("12", [90, 130, 78, 100, 101, 140], "Power")), [[10650, true, 0]]);
+  assert.deepEqual(only(each("12", [90, 130, 78, 101, 140, 141], "Power")), [[11333, true, 0]]);
+  // The payee can name the month.
+  assert.equal(only(["APR", "MAY", "JUN", "JUL", "AUG", "SEP"].map((name, i) => row(`${months(4, 9)[i]}-08`, -60, `CITY WATER ${name} PMT`))).length, 1);
+  // Other rhythms.
+  const cost = (list: LedgerRow[]) => regularPayments(build(list)).map((p) => [p.every, monthlyCost([p])]);
+  const apart = (days: number, count: number, dollars: number) =>
+    Array.from({ length: count }, (_, i) => row(new Date(Date.parse("2026-09-14") - i * days * 86_400_000).toISOString().slice(0, 10), -dollars, "Payee"));
+  assert.deepEqual(cost(apart(7, 10, 30)), [["week", 13000]]);
+  assert.deepEqual(cost(apart(14, 8, 150)), [["two weeks", 32500]]);
+  assert.deepEqual(cost([...each("01", 575, "Rent"), ...each("15", 575, "Rent")]), [["two weeks", 115000]]);
+  assert.deepEqual(cost(apart(91, 4, 90)), [["three months", 3000]]);
+  assert.deepEqual(cost(apart(182, 2, 600)), [["six months", 10000]]);
   // The 31st rolls to the end of shorter months.
   const late = build(["2026-06-30", "2026-07-31", "2026-08-31"].map((d) => row(d, -20, "Storage")));
   assert.equal(regularPayments(late)[0]!.nextOn, "2026-09-30");
