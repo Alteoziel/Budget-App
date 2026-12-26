@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 const links = [
   { href: "/budget", label: "Budget", icon: "M4 7h16v12H4zM4 11h16M8 15h3" },
@@ -101,6 +101,39 @@ function useWarmTabs(): boolean {
   return warm;
 }
 
+const TAP_SLOP_PX = 10;
+
+/**
+ * Dragging a tab bar does nothing in a native app. iOS would bounce the whole
+ * page instead, and React's own touch listeners can't stop that.
+ */
+function useNoDrag() {
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    let startX = 0;
+    let startY = 0;
+    function onStart(event: TouchEvent) {
+      startX = event.touches[0]!.clientX;
+      startY = event.touches[0]!.clientY;
+    }
+    function onMove(event: TouchEvent) {
+      const { clientX, clientY } = event.touches[0]!;
+      // A finger always moves a little during a tap; leave that alone.
+      if (Math.hypot(clientX - startX, clientY - startY) < TAP_SLOP_PX) return;
+      if (event.cancelable) event.preventDefault();
+    }
+    el.addEventListener("touchstart", onStart, { passive: true });
+    el.addEventListener("touchmove", onMove, { passive: false });
+    return () => {
+      el.removeEventListener("touchstart", onStart);
+      el.removeEventListener("touchmove", onMove);
+    };
+  }, []);
+  return ref;
+}
+
 /**
  * Bottom tab bar — phones / narrow viewports only.
  * Sits in normal document flow at the bottom of the app shell (not `fixed`)
@@ -114,10 +147,14 @@ export function MobileBottomNav({
   const pathname = usePathname() || "/budget";
   const { pendingHref, beginPending } = usePendingTab(pathname);
   const warmTabs = useWarmTabs();
+  const navRef = useNoDrag();
 
   return (
     <nav
-      className="shrink-0 border-t border-ink-900/10 bg-sand-50 lg:hidden"
+      ref={navRef}
+      // No link preview, menu or drag when a tab is held.
+      onContextMenu={(event) => event.preventDefault()}
+      className="touch-none select-none [-webkit-touch-callout:none] shrink-0 border-t border-ink-900/10 bg-sand-50 lg:hidden"
       aria-label="Primary"
     >
       <ul className="mx-auto grid max-w-lg grid-cols-5 gap-1 px-2 pb-[max(0.35rem,env(safe-area-inset-bottom))] pt-1.5">
@@ -130,6 +167,7 @@ export function MobileBottomNav({
             <li key={link.href}>
               <Link
                 href={link.href}
+                draggable={false}
                 prefetch={warmTabs ? true : null}
                 className={navClass(active)}
                 onClick={() => beginPending(link.href)}

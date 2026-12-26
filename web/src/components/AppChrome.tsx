@@ -49,7 +49,7 @@ export async function AppChrome({ children }: { children: React.ReactNode }) {
       renderedAt={requestTime()}
     >
       {/* Tab bar sits in normal flow: `position: fixed` left a gap under it on iOS. */}
-      <div className="flex h-dvh max-h-dvh flex-col overflow-hidden bg-app-glow">
+      <div data-app-shell className="flex h-dvh max-h-dvh flex-col overflow-hidden bg-app-glow">
         <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1">
           <DesktopSideNav uncategorizedCount={uncategorizedCount} />
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-y-contain">
