@@ -1,6 +1,6 @@
 "use client";
 
-import { deleteAccountAction } from "@/lib/actions";
+import { useActions } from "@/components/ActionsProvider";
 import { PendingSubmitButton } from "@/components/PendingSubmitButton";
 
 export function DeleteAccountButton({
@@ -14,6 +14,7 @@ export function DeleteAccountButton({
   transactionCount?: number;
   variant?: "button" | "link";
 }) {
+  const { deleteAccountAction } = useActions();
   const txnNote =
     typeof transactionCount === "number" && transactionCount > 0
       ? ` This also deletes ${transactionCount} transaction${transactionCount === 1 ? "" : "s"}.`
@@ -25,7 +26,7 @@ export function DeleteAccountButton({
       onSubmit={(e) => {
         if (
           !confirm(
-            `Delete account “${accountName}”?${txnNote} You can undo this from Settings → People for 7 days.`,
+            `Delete account “${accountName}”?${txnNote} You can undo this from Settings → Undo a change for 7 days.`,
           )
         ) {
           e.preventDefault();

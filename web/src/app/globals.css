@@ -176,6 +176,14 @@ body {
   background: var(--page-bg);
 }
 
+/* Inside the app only the content scrolls; the page around it never bounces. */
+html:has([data-app-shell]),
+html:has([data-app-shell]) body {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
 /*
  * Tailwind's bg-app-glow only sets background-image. Without a solid color
  * underneath, iOS Safari often flashes white for a frame when the full-viewport

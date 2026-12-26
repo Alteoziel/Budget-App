@@ -6,6 +6,7 @@ import {
 } from "@/lib/auth/reauth";
 import { supabaseAuthOptions } from "@/lib/supabase/auth-options";
 import {
+  isDemoPath,
   isPublicAssetPath,
   isPublicPath,
 } from "@/lib/security/public-paths";
@@ -22,6 +23,9 @@ export async function updateSession(request: NextRequest) {
   if (path.startsWith("/api/cron/")) {
     return supabaseResponse;
   }
+
+  // The demo never touches accounts or the database, signed in or not.
+  if (isDemoPath(path)) return supabaseResponse;
 
   // Fail closed: without Supabase env, only public routes are reachable.
   if (!url || !anonKey) {

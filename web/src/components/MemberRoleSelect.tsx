@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { updateMemberRoleAction } from "@/lib/actions";
+import { useActions } from "@/components/ActionsProvider";
 import { ROLE_LABELS } from "@/lib/roles";
 import type { BudgetRole } from "@/lib/types";
 
@@ -17,6 +17,7 @@ export function MemberRoleSelect({
   role: BudgetRole;
   canMakeOwner: boolean;
 }) {
+  const { updateMemberRoleAction } = useActions();
   const [value, setValue] = useState(role);
   const [pending, startTransition] = useTransition();
   return (

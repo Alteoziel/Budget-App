@@ -1,10 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import {
-  createTransactionAction,
-  setAccountBalanceAction,
-} from "@/lib/actions";
+import { useActions } from "@/components/ActionsProvider";
 import { PendingSubmitButton } from "@/components/PendingSubmitButton";
 import { formatCents } from "@/lib/money";
 
@@ -29,6 +26,7 @@ export function RegisterAccountMenu({
   categories: CategoryOption[];
   today: string;
 }) {
+  const { createTransactionAction, setAccountBalanceAction } = useActions();
   const [open, setOpen] = useState(false);
   const [panel, setPanel] = useState<"add" | "balance">("add");
 

@@ -40,11 +40,7 @@ import {
   readExcludedAccountIds,
   writeExcludedAccountIds,
 } from "@/lib/account-total-filter";
-import {
-  READY_TO_ASSIGN_TARGET_ID,
-  allocateDonations,
-  overspendTargets,
-} from "@/lib/overspend-fix";
+import { planCover } from "@/lib/overspend-fix";
 import { suggestCategoryForPayee } from "@/lib/payee-categorization";
 import {
   balanceAnchorExternalId,
@@ -1334,14 +1330,6 @@ export async function coverOverspendingAction(input: {
   const month = assignableMonth(String(input?.month));
   if (!month) return { ok: false, error: "That month can’t be changed." };
   const takes = Array.isArray(input.takes) ? input.takes : [];
-  if (
-    takes.length === 0 ||
-    takes.length > 500 ||
-    new Set(takes.map((take) => take.categoryId)).size !== takes.length ||
-    takes.some((take) => !Number.isSafeInteger(take.cents) || take.cents <= 0)
-  ) {
-    return { ok: false, error: "Choose where to take the money from." };
-  }
 
   const lock = { p_budget_id: budget.id, p_month: month, p_lock_token: crypto.randomUUID() };
   const locked = await supabase.rpc("acquire_overspend_fix_lock", lock);
@@ -1352,44 +1340,9 @@ export async function coverOverspendingAction(input: {
 
   try {
     const { rows, readyToAssignCents } = await getBudgetRows(month);
-    const rowById = new Map(rows.map((row) => [row.categoryId, row]));
-    for (const take of takes) {
-      const row = rowById.get(take.categoryId);
-      const fromReady = take.categoryId === READY_TO_ASSIGN_TARGET_ID;
-      if (!fromReady && !row) return { ok: false, error: "One of those categories no longer exists." };
-      if (row?.excludeFromOverspendCover) {
-        return { ok: false, error: `${row.categoryName} is protected. Turn that off to use its money.` };
-      }
-      const available = fromReady ? readyToAssignCents : row!.availableCents;
-      if (take.cents > available) {
-        return {
-          ok: false,
-          error: `${fromReady ? "Ready to assign" : row!.categoryName} only has ${formatCents(Math.max(0, available))}.`,
-        };
-      }
-    }
-
-    const moves = allocateDonations(
-      overspendTargets(rows, readyToAssignCents),
-      takes.map((take) => ({ ...take, categoryName: "" })),
-    ).allocations;
-    if (moves.length === 0) return { ok: false, error: "Nothing needs covering any more." };
-
-    // Moving money only changes what is assigned. (It used to be stored as pairs
-    // of made-up transactions, which then showed up as spending and income.)
-    const assigned = new Map<string, number>();
-    const change = (categoryId: string, cents: number) => {
-      if (categoryId === READY_TO_ASSIGN_TARGET_ID) return;
-      assigned.set(
-        categoryId,
-        (assigned.get(categoryId) ?? rowById.get(categoryId)!.assignedCents) + cents,
-      );
-    };
-    for (const move of moves) {
-      change(move.fromCategoryId, -move.cents);
-      change(move.toCategoryId, move.cents);
-    }
-    const moved = moves.reduce((sum, move) => sum + move.cents, 0);
+    const plan = planCover(rows, readyToAssignCents, takes);
+    if (!plan.ok) return plan;
+    const { assigned, moved } = plan;
     const saved = await saveAssigned({
       supabase,
       userId: user.id,

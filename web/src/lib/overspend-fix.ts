@@ -1,7 +1,8 @@
 /** Shared logic for covering overspent categories from other categories. */
 
 import { requiredContributionCents } from "@/lib/goal-funding";
-import type { AssignMode, GoalFrequency } from "@/lib/types";
+import { formatCents } from "@/lib/money";
+import type { AssignMode, BudgetRow, GoalFrequency } from "@/lib/types";
 
 /** Pseudo-target used when Ready to assign itself is negative. */
 export const READY_TO_ASSIGN_TARGET_ID = "__ready_to_assign__";
@@ -236,4 +237,56 @@ export function allocateDonations(
   const leftoverCents = pool.reduce((sum, donor) => sum + donor.remaining, 0);
 
   return { allocations, remainingCents, leftoverCents };
+}
+
+/**
+ * Work out each category's new assigned amount when covering what is short.
+ * Moving money only changes what is assigned; it never adds transactions.
+ */
+export function planCover(
+  rows: BudgetRow[],
+  readyToAssignCents: number,
+  takes: Array<{ categoryId: string; cents: number }>,
+): { ok: true; assigned: Map<string, number>; moved: number } | { ok: false; error: string } {
+  if (
+    takes.length === 0 ||
+    takes.length > 500 ||
+    new Set(takes.map((take) => take.categoryId)).size !== takes.length ||
+    takes.some((take) => !Number.isSafeInteger(take.cents) || take.cents <= 0)
+  ) {
+    return { ok: false, error: "Choose where to take the money from." };
+  }
+  const rowById = new Map(rows.map((row) => [row.categoryId, row]));
+  for (const take of takes) {
+    const row = rowById.get(take.categoryId);
+    const fromReady = take.categoryId === READY_TO_ASSIGN_TARGET_ID;
+    if (!fromReady && !row) return { ok: false, error: "One of those categories no longer exists." };
+    if (row?.excludeFromOverspendCover) {
+      return { ok: false, error: `${row.categoryName} is protected. Turn that off to use its money.` };
+    }
+    const available = fromReady ? readyToAssignCents : row!.availableCents;
+    if (take.cents > available) {
+      return {
+        ok: false,
+        error: `${fromReady ? "Ready to assign" : row!.categoryName} only has ${formatCents(Math.max(0, available))}.`,
+      };
+    }
+  }
+
+  const moves = allocateDonations(
+    overspendTargets(rows, readyToAssignCents),
+    takes.map((take) => ({ ...take, categoryName: "" })),
+  ).allocations;
+  if (moves.length === 0) return { ok: false, error: "Nothing needs covering any more." };
+
+  const assigned = new Map<string, number>();
+  const change = (categoryId: string, cents: number) => {
+    if (categoryId === READY_TO_ASSIGN_TARGET_ID) return;
+    assigned.set(categoryId, (assigned.get(categoryId) ?? rowById.get(categoryId)!.assignedCents) + cents);
+  };
+  for (const move of moves) {
+    change(move.fromCategoryId, -move.cents);
+    change(move.toCategoryId, move.cents);
+  }
+  return { ok: true, assigned, moved: moves.reduce((sum, move) => sum + move.cents, 0) };
 }

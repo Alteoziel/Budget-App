@@ -123,6 +123,10 @@ export default async function LoginPage({
               <Link href="/login?mode=signup" className="font-bold text-moss-500">
                 Create an account
               </Link>
+              {" or "}
+              <Link href="/demo/budget" prefetch={false} className="font-bold text-moss-500">
+                try the demo
+              </Link>
             </>
           )}
         </p>

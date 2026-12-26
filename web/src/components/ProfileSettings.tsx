@@ -2,10 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { fieldClass, primaryClass, secondaryClass } from "@/components/SettingsUi";
-import {
-  requestPasswordResetAction,
-  updateDisplayNameAction,
-} from "@/lib/actions";
+import { useActions } from "@/components/ActionsProvider";
 
 export function ProfileSettings({
   email,
@@ -14,6 +11,7 @@ export function ProfileSettings({
   email: string;
   displayName: string;
 }) {
+  const { requestPasswordResetAction, updateDisplayNameAction } = useActions();
   const [nameMsg, setNameMsg] = useState<string | null>(null);
   const [nameErr, setNameErr] = useState<string | null>(null);
   const [passMsg, setPassMsg] = useState<string | null>(null);
@@ -49,10 +47,11 @@ export function ProfileSettings({
         {nameErr ? <p className="mt-1 text-sm font-semibold text-coral-600">{nameErr}</p> : null}
       </form>
 
+      {email ? (
       <div className="border-t border-ink-900/10 pt-3">
         <button
           type="button"
-          disabled={passPending || !email}
+          disabled={passPending}
           onClick={() => {
             setPassMsg(null);
             setPassErr(null);
@@ -66,10 +65,11 @@ export function ProfileSettings({
         >
           {passPending ? "Sending…" : "Change password"}
         </button>
-        <p className="mt-1 text-[13px] text-ink-600">We’ll email a link to {email || "you"}.</p>
+        <p className="mt-1 text-[13px] text-ink-600">We’ll email a link to {email}.</p>
         {passMsg ? <p className="mt-1 text-sm text-moss-600">{passMsg}</p> : null}
         {passErr ? <p className="mt-1 text-sm font-semibold text-coral-600">{passErr}</p> : null}
       </div>
+      ) : null}
     </div>
   );
 }

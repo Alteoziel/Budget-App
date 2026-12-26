@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { fieldClass, primaryClass, secondaryClass } from "@/components/SettingsUi";
-import { generateRoleInviteAction } from "@/lib/actions";
+import { useActions } from "@/components/ActionsProvider";
 import { ROLE_LABELS } from "@/lib/roles";
 
 const ROLES = ["viewer", "editor", "admin", "owner"] as const;
@@ -28,6 +28,7 @@ export function InviteRoleLink({
 }: {
   canInviteOwner?: boolean;
 }) {
+  const { generateRoleInviteAction } = useActions();
   const [role, setRole] = useState<(typeof ROLES)[number]>("editor");
   const [inviteUrl, setInviteUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);

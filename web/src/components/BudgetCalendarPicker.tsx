@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
+import { useAppBase } from "@/components/ActionsProvider";
 import {
   currentIsoDate,
   formatBudgetDate,
@@ -54,6 +55,7 @@ export function BudgetCalendarPicker({
   buttonLabel: string;
 }) {
   const router = useRouter();
+  const base = useAppBase();
   const panelId = useId();
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -120,10 +122,10 @@ export function BudgetCalendarPicker({
   function go(as: string | null) {
     close();
     if (!as) {
-      router.push("/budget");
+      router.push(`${base}/budget`);
       return;
     }
-    router.push(`/budget?as=${encodeURIComponent(as)}`);
+    router.push(`${base}/budget?as=${encodeURIComponent(as)}`);
   }
 
   function selectMonth(month: string) {

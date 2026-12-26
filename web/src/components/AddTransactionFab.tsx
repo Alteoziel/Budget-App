@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useState } from "react";
 import { createPortal } from "react-dom";
-import { createTransactionAction } from "@/lib/actions";
+import { useActions } from "@/components/ActionsProvider";
 import { PendingSubmitButton } from "@/components/PendingSubmitButton";
 
 type CategoryOption = { id: string; name: string; groupName: string };
@@ -24,6 +24,7 @@ export function AddTransactionFab({
   categories: CategoryOption[];
   today: string;
 }) {
+  const { createTransactionAction } = useActions();
   const [open, setOpen] = useState(false);
   const titleId = useId();
 

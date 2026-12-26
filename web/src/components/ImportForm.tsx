@@ -1,9 +1,11 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { importYnabCsvAction, type ImportActionResult } from "@/lib/actions";
+import { useActions } from "@/components/ActionsProvider";
+import type { ImportActionResult } from "@/lib/actions";
 
 export function ImportForm() {
+  const { importYnabCsvAction } = useActions();
   const [pending, startTransition] = useTransition();
   const [result, setResult] = useState<ImportActionResult | null>(null);
 

@@ -5,6 +5,8 @@ import { useEffect } from "react";
 export function RegisterServiceWorker() {
   useEffect(() => {
     if (!("serviceWorker" in navigator)) return;
+    // Someone looking at the demo shouldn't get the offline app installed.
+    if (window.location.pathname.startsWith("/demo")) return;
 
     // Intentionally do NOT reload on controllerchange. A forced reload on app
     // open (when a new SW skipWaiting + claims) re-opens a white WKWebView gap

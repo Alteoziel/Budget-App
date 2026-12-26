@@ -1,9 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { createAccountAction } from "@/lib/actions";
+import { useActions } from "@/components/ActionsProvider";
 
 export function AddAccountSection() {
+  const { createAccountAction } = useActions();
   const [open, setOpen] = useState(false);
 
   return (

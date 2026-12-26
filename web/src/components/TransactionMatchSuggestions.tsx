@@ -1,8 +1,7 @@
+"use client";
+
 import { Money } from "@/components/Money";
-import {
-  approveTransactionMatchAction,
-  denyTransactionMatchAction,
-} from "@/lib/actions";
+import { useActions } from "@/components/ActionsProvider";
 
 export type MatchSuggestionView = {
   id: string;
@@ -28,6 +27,7 @@ export function TransactionMatchSuggestions({
   accountId: string;
   suggestions: MatchSuggestionView[];
 }) {
+  const { approveTransactionMatchAction, denyTransactionMatchAction } = useActions();
   if (suggestions.length === 0) return null;
 
   return (

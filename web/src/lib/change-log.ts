@@ -1,5 +1,6 @@
 import { chunk } from "@/lib/supabase/batch";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { undoneAmount } from "@/lib/undo-amount";
 
 export type ChangeEntityType =
   | "transaction"
@@ -312,14 +313,6 @@ async function restoreCategoryDelete(
       if (linkError) throw new Error(linkError.message);
     }
   }
-}
-
-/** What a category should hold once a change from before to after is undone. */
-export function undoneAmount(before: number, after: number, current: number): number {
-  const target = current - (after - before);
-  return after >= before
-    ? Math.max(target, Math.min(before, current))
-    : Math.min(target, Math.max(before, current));
 }
 
 async function restoreAssignmentUpdate(

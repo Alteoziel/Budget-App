@@ -1,6 +1,6 @@
 "use client";
 
-import { switchBudgetAction } from "@/lib/actions";
+import { useActions } from "@/components/ActionsProvider";
 import type { BudgetRole } from "@/lib/types";
 
 export function BudgetSwitcher({
@@ -10,6 +10,7 @@ export function BudgetSwitcher({
   budgets: Array<{ id: string; name: string; role: BudgetRole }>;
   activeId: string;
 }) {
+  const { switchBudgetAction } = useActions();
   if (budgets.length <= 1) {
     const only = budgets[0];
     return (

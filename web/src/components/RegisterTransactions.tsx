@@ -3,13 +3,7 @@
 import { useMemo, useState } from "react";
 import { useAnnounceEditing } from "@/components/BudgetRealtimeProvider";
 import { Money } from "@/components/Money";
-import {
-  batchDeleteTransactionsAction,
-  batchSetTransactionIgnoredAction,
-  deleteTransactionAction,
-  setTransactionIgnoredAction,
-  updateTransactionAction,
-} from "@/lib/actions";
+import { useActions } from "@/components/ActionsProvider";
 import { formatCents } from "@/lib/money";
 import type { Transaction } from "@/lib/types";
 
@@ -54,6 +48,13 @@ export function RegisterTransactions({
   /** Prefill category filter (e.g. "uncategorized" from nav badge). */
   initialCategoryFilter?: string;
 }) {
+  const {
+    batchDeleteTransactionsAction,
+    batchSetTransactionIgnoredAction,
+    deleteTransactionAction,
+    setTransactionIgnoredAction,
+    updateTransactionAction,
+  } = useActions();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [editingId, setEditingId] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -404,7 +405,7 @@ export function RegisterTransactions({
               onSubmit={(event) => {
                 if (
                   !confirm(
-                    `Delete ${selectedCount} selected transaction${selectedCount === 1 ? "" : "s"}? You can undo this from Settings → People for 7 days.`,
+                    `Delete ${selectedCount} selected transaction${selectedCount === 1 ? "" : "s"}? You can undo this from Settings → Undo a change for 7 days.`,
                   )
                 ) {
                   event.preventDefault();
@@ -606,7 +607,7 @@ export function RegisterTransactions({
                             onClick={(event) => {
                               if (
                                 !confirm(
-                                  "Delete this transaction? You can undo this from Settings → People for 7 days.",
+                                  "Delete this transaction? You can undo this from Settings → Undo a change for 7 days.",
                                 )
                               ) {
                                 event.preventDefault();

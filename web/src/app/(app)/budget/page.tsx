@@ -5,6 +5,7 @@ import { BudgetSnapshotPanel } from "@/components/BudgetSnapshotPanel";
 import { FlashError } from "@/components/FlashError";
 import { requireBudget, roleAtLeast } from "@/lib/budget-context";
 import { getBudgetRows, getBudgetSnapshot } from "@/lib/budget-data";
+import { groupBudgetRows } from "@/lib/budget-rows";
 import {
   currentBudgetMonth,
   currentIsoDate,
@@ -127,27 +128,7 @@ export default async function BudgetPage({
   const { month, rows, readyToAssignCents, groups: allGroups } =
     await getBudgetRows(editableMonth);
 
-  const groupMap = new Map<
-    string,
-    { groupId: string; groupName: string; categories: typeof rows }
-  >();
-  for (const row of rows) {
-    const existing = groupMap.get(row.groupId);
-    if (existing) {
-      existing.categories.push(row);
-    } else {
-      groupMap.set(row.groupId, {
-        groupId: row.groupId,
-        groupName: row.groupName,
-        categories: [row],
-      });
-    }
-  }
-  // Groups without categories still need a way to be renamed or removed.
-  const groups = allGroups.map(
-    (group) =>
-      groupMap.get(group.id) ?? { groupId: group.id, groupName: group.name, categories: [] },
-  );
+  const groups = groupBudgetRows(rows, allGroups);
   const { role } = await requireBudget("viewer");
 
   return (

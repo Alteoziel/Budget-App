@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useAppBase } from "@/components/ActionsProvider";
 
 const links = [
   { href: "/budget", label: "Budget", icon: "M4 7h16v12H4zM4 11h16M8 15h3" },
@@ -101,6 +102,39 @@ function useWarmTabs(): boolean {
   return warm;
 }
 
+const TAP_SLOP_PX = 10;
+
+/**
+ * Dragging a tab bar does nothing in a native app. iOS would bounce the whole
+ * page instead, and React's own touch listeners can't stop that.
+ */
+function useNoDrag() {
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    let startX = 0;
+    let startY = 0;
+    function onStart(event: TouchEvent) {
+      startX = event.touches[0]!.clientX;
+      startY = event.touches[0]!.clientY;
+    }
+    function onMove(event: TouchEvent) {
+      const { clientX, clientY } = event.touches[0]!;
+      // A finger always moves a little during a tap; leave that alone.
+      if (Math.hypot(clientX - startX, clientY - startY) < TAP_SLOP_PX) return;
+      if (event.cancelable) event.preventDefault();
+    }
+    el.addEventListener("touchstart", onStart, { passive: true });
+    el.addEventListener("touchmove", onMove, { passive: false });
+    return () => {
+      el.removeEventListener("touchstart", onStart);
+      el.removeEventListener("touchmove", onMove);
+    };
+  }, []);
+  return ref;
+}
+
 /**
  * Bottom tab bar — phones / narrow viewports only.
  * Sits in normal document flow at the bottom of the app shell (not `fixed`)
@@ -112,27 +146,34 @@ export function MobileBottomNav({
   uncategorizedCount?: number;
 }) {
   const pathname = usePathname() || "/budget";
+  const base = useAppBase();
   const { pendingHref, beginPending } = usePendingTab(pathname);
   const warmTabs = useWarmTabs();
+  const navRef = useNoDrag();
 
   return (
     <nav
-      className="shrink-0 border-t border-ink-900/10 bg-sand-50 lg:hidden"
+      ref={navRef}
+      // No link preview, menu or drag when a tab is held.
+      onContextMenu={(event) => event.preventDefault()}
+      className="touch-none select-none [-webkit-touch-callout:none] shrink-0 border-t border-ink-900/10 bg-sand-50 lg:hidden"
       aria-label="Primary"
     >
       <ul className="mx-auto grid max-w-lg grid-cols-5 gap-1 px-2 pb-[max(0.35rem,env(safe-area-inset-bottom))] pt-1.5">
         {links.map((link) => {
+          const href = `${base}${link.href}`;
           const active =
             pendingHref != null
-              ? pendingHref === link.href
-              : isActivePath(pathname, link.href);
+              ? pendingHref === href
+              : isActivePath(pathname, href);
           return (
             <li key={link.href}>
               <Link
-                href={link.href}
+                href={href}
+                draggable={false}
                 prefetch={warmTabs ? true : null}
                 className={navClass(active)}
-                onClick={() => beginPending(link.href)}
+                onClick={() => beginPending(href)}
                 onTouchEnd={(event) => {
                   // Drop iOS sticky :hover/:focus after the tap.
                   event.currentTarget.blur();
@@ -159,6 +200,7 @@ export function DesktopSideNav({
   uncategorizedCount?: number;
 }) {
   const pathname = usePathname() || "/budget";
+  const base = useAppBase();
   const { pendingHref, beginPending } = usePendingTab(pathname);
   const warmTabs = useWarmTabs();
 
@@ -170,16 +212,17 @@ export function DesktopSideNav({
       <p className="px-3 text-sm font-bold text-ink-900">Alte&apos; Budgeting</p>
       <ul className="mt-5 space-y-1">
         {links.map((link) => {
+          const href = `${base}${link.href}`;
           const active =
             pendingHref != null
-              ? pendingHref === link.href
-              : isActivePath(pathname, link.href);
+              ? pendingHref === href
+              : isActivePath(pathname, href);
           return (
             <li key={link.href}>
               <Link
-                href={link.href}
+                href={href}
                 prefetch={warmTabs ? true : null}
-                onClick={() => beginPending(link.href)}
+                onClick={() => beginPending(href)}
                 className={`touch-manipulation relative flex min-h-11 items-center rounded-lg px-3 text-sm font-semibold ${
                   active
                     ? "bg-moss-500/12 text-moss-700"
