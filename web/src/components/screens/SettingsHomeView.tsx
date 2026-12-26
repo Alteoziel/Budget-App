@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { AppLink, useActions, useIsDemo } from "@/components/ActionsProvider";
 import { AppShell } from "@/components/AppShell";
 import { RequestBankFollowUp } from "@/components/BankSyncOnOpen";
@@ -114,7 +115,16 @@ export function SettingsHomeView({
           </Panel>
         )}
 
-        {isDemo ? null : <SecureSignOutButton />}
+        {isDemo ? (
+          <Link
+            href="/"
+            className="card-surface flex min-h-12 w-full items-center justify-center rounded-2xl text-sm font-semibold text-coral-600"
+          >
+            Leave the demo
+          </Link>
+        ) : (
+          <SecureSignOutButton />
+        )}
       </div>
     </AppShell>
   );
