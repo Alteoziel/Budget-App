@@ -118,7 +118,7 @@ function DemoInsights({ state }: { state: DemoState }) {
         state.transactions.map((txn) => ({ ...txn, external_id: txn.external_id ?? null, import_batch_id: null })),
         [...state.accounts].sort((a, b) => a.name.localeCompare(b.name)),
         [...state.categories].sort((a, b) => a.name.localeCompare(b.name)),
-        currentBudgetMonth(),
+        currentIsoDate(),
       ),
     [state.transactions, state.accounts, state.categories],
   );

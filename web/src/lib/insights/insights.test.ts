@@ -39,7 +39,7 @@ const ynab = (date: string, dollars: number, category: string | null) =>
     category_id: category, payee: "", external_id: null, import_batch_id: "b",
     memo: dollars > 0 ? "YNAB Reflect income" : "YNAB Reflect expense",
   });
-const build = (rows: LedgerRow[], now = "2026-09") => buildInsightsDataset(rows, accounts, categories, now);
+const build = (rows: LedgerRow[], now = "2026-09") => buildInsightsDataset(rows, accounts, categories, `${now}-28`);
 const month = (rows: LedgerRow[], key: string, now?: string) =>
   monthTotals(build(rows, now)).find((m) => m.month === key)!;
 

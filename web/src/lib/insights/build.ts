@@ -15,10 +15,12 @@ function monthsBetween(first: string, last: string): string[] {
 /** Turn cleaned transactions into the compact form the screen works from. */
 export function buildInsightsDataset(
   ledger: LedgerRow[],
-  accounts: LedgerAccount[],
+  accounts: Array<LedgerAccount & { include_in_total?: boolean | null }>,
   categories: Array<{ id: string; name: string }>,
-  currentMonth: string,
+  /** Today as YYYY-MM-DD. */
+  today: string,
 ): InsightsDataset {
+  const currentMonth = today.slice(0, 7);
   const { counted, leftOut, partialFrom } = cleanLedger(
     ledger.filter((row) => row.occurred_on.slice(0, 7) <= currentMonth),
     accounts,
@@ -31,6 +33,7 @@ export function buildInsightsDataset(
   const monthIndex = new Map(months.map((month, i) => [month, i]));
   const accountIndex = new Map(accounts.map((a, i) => [a.id, i]));
   const isCard = new Set(accounts.filter((a) => a.account_type === "credit").map((a) => a.id));
+  const inTotal = new Set(accounts.filter((a) => a.include_in_total !== false).map((a) => a.id));
   const categoryIndex = new Map(categories.map((c, i) => [c.id, i]));
 
   // A category that mostly brings money in (“Paycheck”) is income. In any other
@@ -61,6 +64,15 @@ export function buildInsightsDataset(
   const data: InsightsDataset = {
     months,
     partialFrom,
+    today,
+    cashCents: ledger.reduce((sum, row) => (inTotal.has(row.account_id) ? sum + row.amount_cents : sum), 0),
+    totalsOnly: [
+      ...new Set(
+        counted.flatMap((row) =>
+          row.memo?.startsWith("YNAB Reflect") ? [monthIndex.get(row.occurred_on.slice(0, 7))!] : [],
+        ),
+      ),
+    ],
     accounts: accounts.map((a) => a.name),
     categories: categories.map((c, i) => {
       const { cents, inflows, outflows } = lifetime[i]!;

@@ -2,8 +2,28 @@
 
 import { useMemo, useState } from "react";
 import { Sheet } from "@/components/Sheet";
+import {
+  ChangesCard,
+  CushionCard,
+  PaceLine,
+  PaymentRow,
+  RegularCard,
+  wholeDollars,
+} from "@/components/insights/HabitCards";
+import { MonthChart } from "@/components/insights/MonthChart";
 import { useMonthSwipe } from "@/components/insights/useMonthSwipe";
 import { LEFT_OUT_REASONS } from "@/lib/insights/clean";
+import {
+  categoryChanges,
+  cushion as findCushion,
+  dueSoon,
+  monthlyCost,
+  placeTotals,
+  placeTransactions,
+  regularPayments,
+  spendingPace,
+  type RegularPayment,
+} from "@/lib/insights/habits";
 import {
   categoryTotals,
   categoryTransactions,
@@ -15,24 +35,16 @@ import {
 } from "@/lib/insights/month";
 import { formatBudgetDate, formatBudgetMonth, formatCents } from "@/lib/money";
 
-const CHART_MONTHS = 12;
 const SHORT_LIST = 8;
 
-type Details = { title: string; note?: string; txns: InsightsTxn[]; signed?: boolean };
-
-const wholeDollars = (cents: number) =>
-  (cents / 100).toLocaleString("en-US", {
-    style: "currency",
-    currency: "USD",
-    maximumFractionDigits: 0,
-  });
-const shortMonth = (month: string) =>
-  new Date(`${month}-15T12:00:00Z`).toLocaleDateString("en-US", { month: "short", timeZone: "UTC" });
+type Details = { title: string; subtitle?: string; note?: string; txns: InsightsTxn[]; signed?: boolean };
 
 export function InsightsView({ dataset }: { dataset: InsightsDataset }) {
   const last = dataset.months.length - 1;
   const [index, setIndex] = useState(last);
   const [showAll, setShowAll] = useState(false);
+  const [groupBy, setGroupBy] = useState<"category" | "place">("category");
+  const [allRegular, setAllRegular] = useState(false);
   const [details, setDetails] = useState<Details | null>(null);
 
   const totals = useMemo(() => monthTotals(dataset), [dataset]);
@@ -40,6 +52,16 @@ export function InsightsView({ dataset }: { dataset: InsightsDataset }) {
   const income = useMemo(() => categoryTotals(dataset, index, "income"), [dataset, index]);
   const leftOut = useMemo(() => leftOutTransactions(dataset, index), [dataset, index]);
   const usual = useMemo(() => usualSpending(dataset, index), [dataset, index]);
+
+  const changes = useMemo(() => categoryChanges(dataset, index), [dataset, index]);
+  const places = useMemo(
+    () => (groupBy === "place" ? placeTotals(dataset, index) : []),
+    [dataset, index, groupBy],
+  );
+  // These look ahead from today, so they only go with the current month.
+  const pace = useMemo(() => spendingPace(dataset), [dataset]);
+  const regular = useMemo(() => regularPayments(dataset), [dataset]);
+  const cushion = useMemo(() => findCushion(dataset), [dataset]);
 
   function step(to: number) {
     setIndex(to);
@@ -66,14 +88,26 @@ export function InsightsView({ dataset }: { dataset: InsightsDataset }) {
   const partial = dataset.partialFrom?.slice(0, 7) === month ? dataset.partialFrom : null;
   const versusUsual = usual == null ? null : spentCents - usual;
 
-  // The chart always contains the month being shown.
-  const chartEnd = Math.max(Math.min(last, index + CHART_MONTHS - 1), 0);
-  const chartStart = Math.max(0, Math.min(index, last - CHART_MONTHS + 1));
-  const chart = totals.slice(chartStart, Math.min(chartStart + CHART_MONTHS, chartEnd + 1));
-  const tallest = Math.max(1, ...chart.map((t) => Math.max(t.spentCents, t.incomeCents)));
+  // One list, whether it is grouped by category or by where the money went.
+  const spots =
+    groupBy === "place"
+      ? places.map((place) => ({
+          ...place,
+          open: () => setDetails({ title: place.name, txns: placeTransactions(dataset, index, place.key) }),
+        }))
+      : categories.map((row) => ({ ...row, key: String(row.category), open: () => open(row.category, row.name) }));
 
   function open(category: number, title: string, kind: "spent" | "income" = "spent") {
     setDetails({ title, txns: categoryTransactions(dataset, index, category, kind) });
+  }
+
+  function openRegular(item: RegularPayment) {
+    setAllRegular(false);
+    setDetails({
+      title: item.name,
+      subtitle: item.every === "year" ? "Every year" : "Every month",
+      txns: item.txns,
+    });
   }
 
   const arrow =
@@ -110,7 +144,9 @@ export function InsightsView({ dataset }: { dataset: InsightsDataset }) {
 
           <p className="mt-2 text-sm text-ink-600">{index === last ? "Spent so far" : "Spent"}</p>
           <p className="text-3xl font-bold text-ink-900">{formatCents(spentCents)}</p>
-          {versusUsual != null && index !== last && !partial ? (
+          {index === last && pace ? (
+            <PaceLine pace={pace} />
+          ) : versusUsual != null && index !== last && !partial ? (
             <p className="mt-0.5 text-sm text-ink-600">
               {Math.abs(versusUsual) < usual! * 0.03
                 ? "About the same as your usual month"
@@ -138,64 +174,58 @@ export function InsightsView({ dataset }: { dataset: InsightsDataset }) {
           ) : null}
         </section>
 
-        {chart.length > 1 ? (
-          <section className="card-surface rounded-2xl p-4">
-            <h2 className="text-base font-semibold text-ink-900">Month by month</h2>
-            <p className="mt-0.5 flex gap-4 text-[13px] text-ink-600">
-              <span className="flex items-center gap-1.5">
-                <span aria-hidden className="size-2.5 rounded-sm bg-coral-500" /> Spent
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span aria-hidden className="size-2.5 rounded-sm bg-moss-400" /> Came in
-              </span>
-            </p>
-            <ul className="mt-3 flex">
-              {chart.map((total, i) => {
-                const at = chartStart + i;
-                const selected = at === index;
-                return (
-                  <li key={total.month} className="min-w-0 flex-1">
-                    <button
-                      type="button"
-                      aria-current={selected ? "true" : undefined}
-                      aria-label={`${formatBudgetMonth(total.month)}: spent ${formatCents(total.spentCents)}, came in ${formatCents(total.incomeCents)}`}
-                      onClick={() => step(at)}
-                      className={`w-full rounded-lg pb-1 pt-2 ${selected ? "bg-ink-900/5" : ""}`}
-                    >
-                      <span className="flex h-28 items-end justify-center gap-px sm:gap-0.5">
-                        <span
-                          className="w-2 rounded-t-sm bg-coral-500 sm:w-4"
-                          style={{ height: `${(Math.max(0, total.spentCents) / tallest) * 100}%` }}
-                        />
-                        <span
-                          className="w-2 rounded-t-sm bg-moss-400 sm:w-4"
-                          style={{ height: `${(Math.max(0, total.incomeCents) / tallest) * 100}%` }}
-                        />
-                      </span>
-                      <span
-                        className={`mt-1 block text-[11px] ${selected ? "font-bold text-ink-900" : "text-ink-600"}`}
-                      >
-                        {shortMonth(total.month)}
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
+        {totals.length > 1 ? <MonthChart totals={totals} selected={index} onSelect={step} /> : null}
+
+        <ChangesCard
+          changes={changes}
+          soFar={index === last}
+          onOpen={(change) => open(change.category, change.name)}
+        />
+
+        {index === last ? (
+          <RegularCard
+            payments={regular}
+            soon={dueSoon(dataset, regular)}
+            monthlyCents={monthlyCost(regular)}
+            today={dataset.today}
+            onOpen={openRegular}
+            onOpenAll={() => setAllRegular(true)}
+          />
         ) : null}
 
         <section className="card-surface rounded-2xl px-4 py-3">
-          <h2 className="text-base font-semibold text-ink-900">Where it went</h2>
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-base font-semibold text-ink-900">Where it went</h2>
+            {categories.length > 0 ? (
+              <div role="group" aria-label="Group by" className="flex rounded-lg bg-ink-900/5 p-0.5 text-[13px]">
+                {(["category", "place"] as const).map((kind) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    aria-pressed={groupBy === kind}
+                    onClick={() => {
+                      setGroupBy(kind);
+                      setShowAll(false);
+                    }}
+                    className={`min-h-10 rounded-md px-3 font-semibold ${
+                      groupBy === kind ? "bg-white text-ink-900 shadow-sm" : "text-ink-600"
+                    }`}
+                  >
+                    {kind === "category" ? "Category" : "Place"}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
           {categories.length === 0 ? (
             <p className="py-4 text-sm text-ink-600">Nothing spent this month.</p>
           ) : (
             <ul className="mt-1">
-              {(showAll ? categories : categories.slice(0, SHORT_LIST)).map((row) => (
-                <li key={row.category}>
+              {(showAll ? spots : spots.slice(0, SHORT_LIST)).map((row) => (
+                <li key={row.key}>
                   <button
                     type="button"
-                    onClick={() => open(row.category, row.name)}
+                    onClick={row.open}
                     className="block min-h-11 w-full py-2 text-left"
                   >
                     <span className="flex justify-between gap-3 text-sm">
@@ -215,13 +245,13 @@ export function InsightsView({ dataset }: { dataset: InsightsDataset }) {
               ))}
             </ul>
           )}
-          {categories.length > SHORT_LIST && !showAll ? (
+          {spots.length > SHORT_LIST && !showAll ? (
             <button
               type="button"
               onClick={() => setShowAll(true)}
               className="min-h-11 text-sm font-semibold text-moss-600"
             >
-              Show all {categories.length}
+              Show all {spots.length}
             </button>
           ) : null}
         </section>
@@ -248,6 +278,8 @@ export function InsightsView({ dataset }: { dataset: InsightsDataset }) {
           </section>
         ) : null}
 
+        {index === last && cushion ? <CushionCard cushion={cushion} /> : null}
+
         {leftOut.length > 0 ? (
           <button
             type="button"
@@ -266,8 +298,24 @@ export function InsightsView({ dataset }: { dataset: InsightsDataset }) {
         ) : null}
       </div>
 
+      {allRegular ? (
+        <Sheet
+          title="Regular payments"
+          subtitle={`About ${wholeDollars(monthlyCost(regular))} a month`}
+          onClose={() => setAllRegular(false)}
+        >
+          <p className="pb-1 text-sm text-ink-600">
+            Found from payments that repeat. One that stops is dropped after it is ten days late.
+          </p>
+          <ul className="row-divide">
+            {regular.map((item) => (
+              <PaymentRow key={item.key} item={item} today={dataset.today} onOpen={openRegular} />
+            ))}
+          </ul>
+        </Sheet>
+      ) : null}
       {details ? (
-        <Sheet title={details.title} subtitle={formatBudgetMonth(month)} onClose={() => setDetails(null)}>
+        <Sheet title={details.title} subtitle={details.subtitle ?? formatBudgetMonth(month)} onClose={() => setDetails(null)}>
           {details.note ? <p className="pb-2 text-sm text-ink-600">{details.note}</p> : null}
           <ul className="row-divide">
             {details.txns.map((txn, i) => (

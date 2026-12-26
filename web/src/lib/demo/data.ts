@@ -154,7 +154,7 @@ export function createDemoState(today: string, now: string): DemoState {
       add(onCard && when(day) >= cardSince ? "card" : "checking", when(day), payee, -cents, category);
     };
     add("checking", when(1), "Northwind Payroll", 282_000, null);
-    for (const [payee, category, day, low, high] of REGULAR) spend(day, payee, category, between(low, high), false);
+    for (const [payee, category, day, low, high] of REGULAR) spend(day, payee, category, between(low, high) + (payee === "Reel Stream" && month >= months.at(-2)! ? 200 : 0), false);
     for (const [payee, category, often, low, high] of VARIED) {
       const count = Math.floor(often) + (random() < often % 1 ? 1 : 0);
       for (let i = 0; i < count; i += 1) {

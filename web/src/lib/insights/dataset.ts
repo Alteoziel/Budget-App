@@ -3,7 +3,7 @@ import { requireBudget } from "@/lib/budget-context";
 import { buildInsightsDataset } from "@/lib/insights/build";
 import type { LedgerAccount, LedgerRow } from "@/lib/insights/clean";
 import type { InsightsDataset } from "@/lib/insights/month";
-import { currentBudgetMonth } from "@/lib/money";
+import { currentIsoDate } from "@/lib/money";
 import { fetchAllRows } from "@/lib/supabase/batch";
 import { isIgnoredColumnMissing } from "@/lib/transactions-ignored";
 
@@ -23,7 +23,8 @@ export const getInsightsDataset = cache(async (): Promise<InsightsDataset> => {
 
   const [withIgnored, accounts, categories] = await Promise.all([
     load(`${COLUMNS},ignored`),
-    supabase.from("accounts").select("id,name,account_type").eq("budget_id", budget.id).order("name"),
+    // Everything, because older databases have no include_in_total column to ask for.
+    supabase.from("accounts").select("*").eq("budget_id", budget.id).order("name"),
     supabase.from("categories").select("id,name").eq("budget_id", budget.id).order("name"),
   ]);
   const ledger =
@@ -38,6 +39,6 @@ export const getInsightsDataset = cache(async (): Promise<InsightsDataset> => {
     ledger.data ?? [],
     (accounts.data ?? []) as LedgerAccount[],
     (categories.data ?? []) as Array<{ id: string; name: string }>,
-    currentBudgetMonth(),
+    currentIsoDate(),
   );
 });
