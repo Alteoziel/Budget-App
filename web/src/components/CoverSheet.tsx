@@ -7,7 +7,7 @@ import {
   useNotifyBudgetChange,
 } from "@/components/BudgetRealtimeProvider";
 import { Sheet } from "@/components/Sheet";
-import { coverOverspendingAction } from "@/lib/actions";
+import { useActions } from "@/components/ActionsProvider";
 import { currentIsoDate, dollarsToCents, formatCents } from "@/lib/money";
 import {
   READY_TO_ASSIGN_TARGET_ID,
@@ -32,6 +32,7 @@ export function CoverSheet({
   onClose: () => void;
   onDone: (message: string) => void;
 }) {
+  const { coverOverspendingAction } = useActions();
   const notifyChange = useNotifyBudgetChange();
   const beginLocalMutation = useBeginLocalBudgetMutation();
   const [pending, startTransition] = useTransition();

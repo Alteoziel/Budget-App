@@ -1,4 +1,4 @@
-import { DesktopSideNav, MobileBottomNav } from "@/components/AppNav";
+import { ChromeFrame } from "@/components/ChromeFrame";
 import { AppLiveShell } from "@/components/AppLiveShell";
 import { AppOfflineShell } from "@/components/AppOfflineShell";
 import { BudgetSwitcher } from "@/components/BudgetSwitcher";
@@ -48,35 +48,28 @@ export async function AppChrome({ children }: { children: React.ReactNode }) {
       bankSyncOnOpen={bankSyncOnOpen}
       renderedAt={requestTime()}
     >
-      {/* Tab bar sits in normal flow: `position: fixed` left a gap under it on iOS. */}
-      <div data-app-shell className="flex h-dvh max-h-dvh flex-col overflow-hidden bg-app-glow">
-        <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1">
-          <DesktopSideNav uncategorizedCount={uncategorizedCount} />
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-y-contain">
-            <header className="flex items-center justify-between gap-3 px-4 pb-1 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-6 lg:px-8 lg:pt-6">
-              {active ? (
-                <>
-                  <BudgetSwitcher budgets={budgets} activeId={active.budget.id} />
-                  <CollaboratorsBadge />
-                </>
-              ) : null}
-            </header>
-            <main className="mx-auto w-full max-w-lg flex-1 px-4 pb-8 pt-2 sm:px-6 lg:mx-0 lg:max-w-3xl lg:px-8 lg:pb-10">
-              {active ? (
-                <AppOfflineShell
-                  userId={active.userId}
-                  budgetId={active.budget.id}
-                >
-                  {children}
-                </AppOfflineShell>
-              ) : (
-                children
-              )}
-            </main>
-          </div>
-        </div>
-        <MobileBottomNav uncategorizedCount={uncategorizedCount} />
-      </div>
+      <ChromeFrame
+        uncategorizedCount={uncategorizedCount}
+        header={
+          active ? (
+            <>
+              <BudgetSwitcher budgets={budgets} activeId={active.budget.id} />
+              <CollaboratorsBadge />
+            </>
+          ) : null
+        }
+      >
+        {active ? (
+          <AppOfflineShell
+            userId={active.userId}
+            budgetId={active.budget.id}
+          >
+            {children}
+          </AppOfflineShell>
+        ) : (
+          children
+        )}
+      </ChromeFrame>
     </AppLiveShell>
   );
 }

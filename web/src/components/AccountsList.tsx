@@ -1,10 +1,9 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { Money } from "@/components/Money";
-import { setAccountIncludeInTotalAction } from "@/lib/actions";
+import { AppLink, useActions } from "@/components/ActionsProvider";
 
 const ACCOUNT_LABELS: Record<string, string> = {
   checking: "Checking",
@@ -23,6 +22,7 @@ type AccountRow = {
 };
 
 export function AccountsList({ accounts }: { accounts: AccountRow[] }) {
+  const { setAccountIncludeInTotalAction } = useActions();
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [choosing, setChoosing] = useState(false);
@@ -75,7 +75,7 @@ export function AccountsList({ accounts }: { accounts: AccountRow[] }) {
             />
           </label>
           ) : null}
-          <Link
+          <AppLink
             href={`/accounts/${account.id}`}
             className="flex min-h-14 min-w-0 flex-1 touch-manipulation items-center justify-between gap-3"
           >
@@ -89,7 +89,7 @@ export function AccountsList({ accounts }: { accounts: AccountRow[] }) {
             <p className="shrink-0 text-base font-semibold text-ink-900">
               <Money cents={account.balanceCents} className="text-inherit" />
             </p>
-          </Link>
+          </AppLink>
         </li>
       ))}
     </ul>

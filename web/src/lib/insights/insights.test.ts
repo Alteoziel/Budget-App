@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { cleanLedger, type LedgerRow } from "@/lib/insights/clean";
-import { buildInsightsDataset } from "@/lib/insights/dataset";
+import { buildInsightsDataset } from "@/lib/insights/build";
 import {
   categoryTotals,
   categoryTransactions,

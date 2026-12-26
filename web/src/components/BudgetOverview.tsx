@@ -8,7 +8,7 @@ import {
 } from "@/components/BudgetRealtimeProvider";
 import { CoverSheet } from "@/components/CoverSheet";
 import { Money } from "@/components/Money";
-import { autoAssignAction } from "@/lib/actions";
+import { useActions } from "@/components/ActionsProvider";
 import { formatCents } from "@/lib/money";
 import type { BudgetRow } from "@/lib/types";
 
@@ -25,6 +25,7 @@ export function BudgetOverview({
   readyToAssignCents: number;
   onMessage: (message: string, tone: "error" | "success") => void;
 }) {
+  const { autoAssignAction } = useActions();
   const [covering, setCovering] = useState(false);
   const [assigning, startAssigning] = useTransition();
   const notifyChange = useNotifyBudgetChange();

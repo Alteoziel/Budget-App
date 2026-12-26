@@ -1,5 +1,5 @@
 /* Alte' Budgeting service worker — offline shell + last-visited pages. */
-const VERSION = "v14";
+const VERSION = "v15";
 const STATIC_CACHE = `alte-static-${VERSION}`;
 const PAGE_CACHE = `alte-pages-${VERSION}`;
 const PRIVATE_CACHE_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
@@ -176,6 +176,9 @@ function isAuthPath(url) {
     path.startsWith("/passkey-setup/") ||
     path.startsWith("/auth/") ||
     path.startsWith("/invite/") ||
+    // The demo starts over on every load, so it is never saved.
+    path === "/demo" ||
+    path.startsWith("/demo/") ||
     // Let the browser load these as real files. Serving a cached /boot.html
     // for another URL makes Chrome navigate to /boot.html and ERR_FAILED.
     path === "/boot.html" ||

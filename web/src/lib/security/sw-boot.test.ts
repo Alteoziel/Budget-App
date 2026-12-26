@@ -5,7 +5,7 @@ import { join } from "node:path";
 const sw = readFileSync(join(process.cwd(), "public/sw.js"), "utf8");
 const boot = readFileSync(join(process.cwd(), "public/boot.html"), "utf8");
 
-assert.match(sw, /const VERSION = "v14"/);
+assert.match(sw, /const VERSION = "v15"/);
 assert.match(sw, /path === "\/boot\.html"/);
 assert.match(sw, /BOOT_SHELL_HTML/);
 assert.doesNotMatch(sw, /caches\.match\("\/boot\.html"\)/);

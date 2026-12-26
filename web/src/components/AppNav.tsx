@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { useAppBase } from "@/components/ActionsProvider";
 
 const links = [
   { href: "/budget", label: "Budget", icon: "M4 7h16v12H4zM4 11h16M8 15h3" },
@@ -145,6 +146,7 @@ export function MobileBottomNav({
   uncategorizedCount?: number;
 }) {
   const pathname = usePathname() || "/budget";
+  const base = useAppBase();
   const { pendingHref, beginPending } = usePendingTab(pathname);
   const warmTabs = useWarmTabs();
   const navRef = useNoDrag();
@@ -159,18 +161,19 @@ export function MobileBottomNav({
     >
       <ul className="mx-auto grid max-w-lg grid-cols-5 gap-1 px-2 pb-[max(0.35rem,env(safe-area-inset-bottom))] pt-1.5">
         {links.map((link) => {
+          const href = `${base}${link.href}`;
           const active =
             pendingHref != null
-              ? pendingHref === link.href
-              : isActivePath(pathname, link.href);
+              ? pendingHref === href
+              : isActivePath(pathname, href);
           return (
             <li key={link.href}>
               <Link
-                href={link.href}
+                href={href}
                 draggable={false}
                 prefetch={warmTabs ? true : null}
                 className={navClass(active)}
-                onClick={() => beginPending(link.href)}
+                onClick={() => beginPending(href)}
                 onTouchEnd={(event) => {
                   // Drop iOS sticky :hover/:focus after the tap.
                   event.currentTarget.blur();
@@ -197,6 +200,7 @@ export function DesktopSideNav({
   uncategorizedCount?: number;
 }) {
   const pathname = usePathname() || "/budget";
+  const base = useAppBase();
   const { pendingHref, beginPending } = usePendingTab(pathname);
   const warmTabs = useWarmTabs();
 
@@ -208,16 +212,17 @@ export function DesktopSideNav({
       <p className="px-3 text-sm font-bold text-ink-900">Alte&apos; Budgeting</p>
       <ul className="mt-5 space-y-1">
         {links.map((link) => {
+          const href = `${base}${link.href}`;
           const active =
             pendingHref != null
-              ? pendingHref === link.href
-              : isActivePath(pathname, link.href);
+              ? pendingHref === href
+              : isActivePath(pathname, href);
           return (
             <li key={link.href}>
               <Link
-                href={link.href}
+                href={href}
                 prefetch={warmTabs ? true : null}
-                onClick={() => beginPending(link.href)}
+                onClick={() => beginPending(href)}
                 className={`touch-manipulation relative flex min-h-11 items-center rounded-lg px-3 text-sm font-semibold ${
                   active
                     ? "bg-moss-500/12 text-moss-700"

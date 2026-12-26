@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { AppLink } from "@/components/ActionsProvider";
 import { AppShell } from "@/components/AppShell";
 import { FlashError } from "@/components/FlashError";
 
@@ -23,9 +23,9 @@ export function SettingsScreen({
 }) {
   return (
     <>
-      <Link href="/settings" className="-ml-1 inline-flex min-h-9 items-center px-1 text-sm font-semibold text-moss-600">
+      <AppLink href="/settings" className="-ml-1 inline-flex min-h-9 items-center px-1 text-sm font-semibold text-moss-600">
         ‹ Settings
-      </Link>
+      </AppLink>
       <AppShell title={title}>
         <FlashError message={flash?.error} />
         <FlashError message={flash?.notice} tone="success" />

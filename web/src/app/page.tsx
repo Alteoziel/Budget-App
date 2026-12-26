@@ -24,8 +24,15 @@ export default function HomePage() {
           >
             Get started
           </Link>
+          <Link
+            href="/demo/budget"
+            prefetch={false}
+            className="flex w-full items-center justify-center rounded-2xl border border-ink-900/15 bg-white px-5 py-4 text-base font-bold text-ink-900"
+          >
+            Try the demo
+          </Link>
           <p className="text-center text-sm text-ink-600">
-            Import your YNAB CSV in a couple taps.
+            The demo needs no account and uses made-up money.
           </p>
         </div>
       </div>

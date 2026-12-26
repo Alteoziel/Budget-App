@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { PendingSubmitButton } from "@/components/PendingSubmitButton";
-import { createCategoryAction } from "@/lib/actions";
+import { useActions } from "@/components/ActionsProvider";
 
 const field =
   "mt-1 min-h-11 w-full rounded-lg border border-ink-900/15 bg-white px-3 text-base text-ink-900 outline-none ring-moss-400 focus:ring-2";
@@ -16,6 +16,7 @@ export function AddCategoryForm({ groups }: Props) {
 }
 
 function Fields({ groups, onAdded }: Props & { onAdded: () => void }) {
+  const { createCategoryAction } = useActions();
   const [chosen, setChosen] = useState(groups[0]?.id ?? "");
   // Empty means “a new group”. A deleted group falls back to the first one.
   const groupId = chosen === "" || groups.some((group) => group.id === chosen) ? chosen : (groups[0]?.id ?? "");

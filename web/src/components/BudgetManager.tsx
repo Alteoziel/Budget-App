@@ -4,14 +4,7 @@ import { useMemo, useState } from "react";
 import { useBudgetRealtime } from "@/components/BudgetRealtimeProvider";
 import { CategorySheet } from "@/components/CategorySheet";
 import { PendingSubmitButton } from "@/components/PendingSubmitButton";
-import {
-  deleteCategoryAction,
-  deleteCategoryGroupAction,
-  renameCategoryAction,
-  renameCategoryGroupAction,
-  reorderCategoryAction,
-  reorderCategoryGroupAction,
-} from "@/lib/actions";
+import { useActions } from "@/components/ActionsProvider";
 import { formatCents } from "@/lib/money";
 import type { BudgetRow } from "@/lib/types";
 
@@ -36,6 +29,14 @@ export function BudgetManager({
   groups: GroupBlock[];
   readyToAssignCents: number;
 }) {
+  const {
+    deleteCategoryAction,
+    deleteCategoryGroupAction,
+    renameCategoryAction,
+    renameCategoryGroupAction,
+    reorderCategoryAction,
+    reorderCategoryGroupAction,
+  } = useActions();
   const [closed, setClosed] = useState<Set<string>>(() => new Set());
   const [openId, setOpenId] = useState<string | null>(null);
   const { peers } = useBudgetRealtime();

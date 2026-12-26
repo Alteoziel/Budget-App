@@ -17,6 +17,9 @@ assert.equal(isPublicPath("/invite/abc"), true);
 assert.equal(isPublicPath("/auth/callback"), true);
 assert.equal(isPublicPath("/"), true);
 assert.equal(isPublicPath("/budget"), false);
+assert.equal(isPublicPath("/demo"), true);
+assert.equal(isPublicPath("/demo/accounts/x"), true);
+assert.equal(isPublicPath("/demography"), false);
 assert.equal(isPublicPath("/passkey-setup"), false);
 assert.equal(isPublicPath("/api/offline/snapshot"), false);
 

@@ -24,10 +24,16 @@ export function isPublicAssetPath(path: string): boolean {
   );
 }
 
+/** The demo runs entirely in the visitor's browser and has no account behind it. */
+export function isDemoPath(path: string): boolean {
+  return path === "/demo" || path.startsWith("/demo/");
+}
+
 export function isPublicPath(path: string): boolean {
   if (isPublicAssetPath(path)) return true;
   return (
     path === "/" ||
+    isDemoPath(path) ||
     path.startsWith("/login") ||
     path.startsWith("/invite") ||
     path.startsWith("/auth/") ||

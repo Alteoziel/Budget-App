@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { unstable_rethrow } from "next/navigation";
 import { useOptimistic, useRef, useState, useTransition } from "react";
 import {
@@ -9,13 +8,7 @@ import {
   useNotifyBudgetChange,
 } from "@/components/BudgetRealtimeProvider";
 import { Sheet } from "@/components/Sheet";
-import {
-  changeAssignedAction,
-  clearCategoryGoalAction,
-  saveAssignRuleAction,
-  setCategoryGoalAction,
-  setCategoryProtectedAction,
-} from "@/lib/actions";
+import { AppLink, useActions } from "@/components/ActionsProvider";
 import { assignRule, type AssignRule, type AssignRuleKind } from "@/lib/auto-assign";
 import { frequencyPeriodLabel, requiredContributionCents } from "@/lib/goal-funding";
 import { currentIsoDate, dollarsToCents, formatBudgetDate, formatCents } from "@/lib/money";
@@ -44,6 +37,7 @@ export function CategorySheet({
   readyToAssignCents: number;
   onClose: () => void;
 }) {
+  const { changeAssignedAction, setCategoryProtectedAction } = useActions();
   const [editing, setEditing] = useState<"goal" | "rule" | null>(null);
   const [amount, setAmount] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
@@ -243,7 +237,7 @@ export function CategorySheet({
             </label>
           </>
         ) : null}
-        <Link
+        <AppLink
           href={`/transactions?category=${encodeURIComponent(row.categoryId)}`}
           prefetch={false}
           className="flex min-h-12 items-center justify-between gap-3 text-sm font-semibold text-ink-900"
@@ -255,7 +249,7 @@ export function CategorySheet({
               : `${formatCents(Math.abs(row.activityCents))} ${row.activityCents < 0 ? "spent" : "came back"}`}{" "}
             ›
           </span>
-        </Link>
+        </AppLink>
       </div>
     </Sheet>
   );
@@ -307,6 +301,7 @@ type FormProps = {
 };
 
 function GoalForm({ row, busy, run, done }: FormProps) {
+  const { setCategoryGoalAction, clearCategoryGoalAction } = useActions();
   const today = currentIsoDate();
   const [amount, setAmount] = useState(row.goalCents == null ? "" : dollars(row.goalCents));
   const [dueOn, setDueOn] = useState(row.goalDueOn ?? "");
@@ -422,6 +417,7 @@ function GoalForm({ row, busy, run, done }: FormProps) {
 }
 
 function RuleForm({ row, busy, run, done }: FormProps) {
+  const { saveAssignRuleAction } = useActions();
   const current = assignRule(row);
   const [kind, setKind] = useState<AssignRuleKind>(current.kind);
   const [value, setValue] = useState(

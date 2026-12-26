@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { submitFeedbackAction } from "@/lib/actions";
+import { useActions } from "@/components/ActionsProvider";
 
 const KINDS = [
   { value: "feedback", label: "An idea or comment" },
@@ -10,6 +10,7 @@ const KINDS = [
 ] as const;
 
 export function FeedbackSettings() {
+  const { submitFeedbackAction } = useActions();
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
