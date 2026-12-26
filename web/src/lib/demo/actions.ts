@@ -119,7 +119,13 @@ export function createDemoActions({ get, set, flash, go }: Store): AppActions {
     ...fields,
   });
   function setIgnored(ids: Set<string>, ignored: boolean) {
-    update({ transactions: get().transactions.map((txn) => (ids.has(txn.id) ? { ...txn, ignored } : txn)) });
+    const { transactions } = get();
+    const changing = transactions.filter((txn) => ids.has(txn.id) && txn.ignored !== ignored);
+    if (changing.length === 0) return;
+    const what = changing.length === 1 ? `“${changing[0]!.payee || "Untitled"}”` : `${changing.length} transactions`;
+    record(ignored ? `Hid ${what} from insights` : `Showed ${what} in insights`, {
+      transactions: transactions.map((txn) => (ids.has(txn.id) ? { ...txn, ignored } : txn)),
+    });
   }
   function removeTransactions(ids: Set<string>) {
     const { transactions } = get();
@@ -379,9 +385,11 @@ export function createDemoActions({ get, set, flash, go }: Store): AppActions {
       const state = get();
       const change = state.changes.find((item) => item.id === text(form, "change_id"));
       if (!change || change.restored_at) return;
+      const undone = undoChange(change.before, change.after, state);
+      if (!undone.ok) return bad(undone.error);
       set({
         ...state,
-        ...undoChange(change.before, change.after, state),
+        ...undone.data,
         changes: state.changes.map((item) =>
           item.id === change.id ? { ...item, restored_at: new Date().toISOString() } : item,
         ),

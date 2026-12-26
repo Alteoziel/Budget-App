@@ -21,7 +21,7 @@ for (const today of ["2026-01-01", "2026-02-28", "2026-12-14", "2026-12-31", "20
 
 {
   const early = createDemoState("2026-08-01", "2026-08-01T18:00:00Z");
-  for (const past of ["2025-07", "2026-01", "2026-07"]) {
+  for (const past of ["2025-07", "2026-01", "2026-07", "2026-02-01", "2026-05-14", "2026-07-31"]) {
     assert.ok(demoSnapshot(early, past, "2026-08").readyToAssignCents >= 0, past);
   }
 }
@@ -89,9 +89,54 @@ async function run() {
   await undoLatest();
   assert.ok(state.transactions.some((txn) => txn.id === added.id));
 
+  // Undoing out of order never leaves anything pointing at something deleted.
+  const change = (start: string) => form({ change_id: state.changes.find((c) => c.summary.startsWith(start) && !c.restored_at)!.id });
+  const sound = () => {
+    const categories = new Set(state.categories.map((c) => c.id));
+    const groups = new Set(state.groups.map((g) => g.id));
+    const accounts = new Set(state.accounts.map((a) => a.id));
+    assert.ok(state.categories.every((c) => groups.has(c.group_id)));
+    assert.ok(state.transactions.every((t) => accounts.has(t.account_id) && (!t.category_id || categories.has(t.category_id))));
+    assert.ok(Object.keys(state.assigned).every((key) => categories.has(key.split("|")[0]!)));
+    // Every dollar in an account is either in a category or ready to assign.
+    const { rows, readyToAssignCents } = budgetRowsFor(state, month, month);
+    assert.equal(rows.reduce((sum, r) => sum + r.availableCents, readyToAssignCents), state.transactions.reduce((sum, t) => sum + t.amount_cents, 0));
+  };
+  const saved = state;
+  const gasRow = state.transactions.find((t) => t.category_id === "cat-gas" && t.account_id === "acct-card")!;
+  const deletes: Record<string, () => Promise<unknown>> = {
+    account: () => actions.deleteAccountAction(form({ account_id: "acct-checking" })) as Promise<unknown>,
+    card: () => actions.deleteAccountAction(form({ account_id: "acct-card" })) as Promise<unknown>,
+    gas: () => actions.deleteCategoryAction(form({ category_id: "cat-gas" })) as Promise<unknown>,
+    everyday: () => actions.deleteCategoryGroupAction(form({ group_id: "group-everyday" })) as Promise<unknown>,
+    purchase: () => actions.deleteTransactionAction(form({ transaction_id: gasRow.id })) as Promise<unknown>,
+    assign: () => actions.autoAssignAction(month),
+  };
+  const names: Record<string, string> = { account: "Deleted account “Everyday", card: "Deleted account “Summit", gas: "Deleted category “Gas", everyday: "Deleted group", purchase: "Deleted transaction", assign: "Assigned" };
+  for (const first of Object.keys(deletes)) {
+    for (const second of Object.keys(deletes)) {
+      if (first === second) continue;
+      state = { ...saved, changes: [] };
+      await deletes[first]!();
+      await deletes[second]!();
+      sound();
+      for (const name of [first, second, first]) {
+        if (!state.changes.some((c) => c.summary.startsWith(names[name]!) && !c.restored_at)) continue;
+        await actions.undoBudgetChangeAction(change(names[name]!));
+        sound();
+      }
+    }
+  }
+  state = saved;
+
   // Setting a balance twice replaces the first correction.
   for (const balance of ["500", "750"]) await actions.setAccountBalanceAction(form({ account_id: "acct-savings", balance }));
   assert.equal(state.transactions.filter((txn) => txn.account_id === "acct-savings").reduce((sum, txn) => sum + txn.amount_cents, 0), 75_000);
+
+  await actions.deleteTransactionAction(form({ transaction_id: state.transactions.at(-1)!.id }));
+  await actions.setAccountBalanceAction(form({ account_id: "acct-savings", balance: "100" }));
+  await undoLatest();
+  assert.equal(state.transactions.filter((txn) => txn.account_id === "acct-savings").reduce((sum, txn) => sum + txn.amount_cents, 0), 10_000);
 
   const size = state.transactions.length;
   await actions.syncPlaidNowAction(form({}));

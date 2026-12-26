@@ -11,18 +11,25 @@ import { formatBudgetDate } from "@/lib/money";
 import { ROLE_LABELS } from "@/lib/roles";
 import type { BudgetRole } from "@/lib/types";
 
+export type MemberRow = {
+  id: string;
+  role: BudgetRole;
+  name: string;
+  isYou: boolean;
+  /** Their user id, only for people the viewer may change or remove. */
+  manageId: string | null;
+};
+
 export function PeopleSettingsView({
   members,
   invites,
-  userId,
   canAdmin,
   isOwner,
   flash,
 }: {
-  members: Array<{ id: string; user_id: string; role: BudgetRole; name: string }>;
+  members: MemberRow[];
   /** Links that can still be used. */
   invites: Array<{ id: string; role: BudgetRole | null; expires_at: string }>;
-  userId: string;
   canAdmin: boolean;
   isOwner: boolean;
   flash?: Flash;
@@ -34,16 +41,14 @@ export function PeopleSettingsView({
       <Panel>
         <ul className="row-divide">
           {members.map((member) => {
-            const isYou = member.user_id === userId;
             const name = member.name || "Someone without a name yet";
-            const canManage = canAdmin && !isYou && (isOwner || member.role !== "owner");
             return (
               <li key={member.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2">
                 <p className="min-w-0 text-base font-semibold text-ink-900">
                   {name}
-                  {isYou ? <span className="font-normal text-ink-600"> (you)</span> : null}
+                  {member.isYou ? <span className="font-normal text-ink-600"> (you)</span> : null}
                 </p>
-                {canManage ? (
+                {member.manageId ? (
                   <div className="flex items-center gap-3">
                     <MemberRoleSelect
                       key={member.role}
@@ -53,7 +58,7 @@ export function PeopleSettingsView({
                       canMakeOwner={isOwner}
                     />
                     <form action={removeMemberAction}>
-                      <input type="hidden" name="user_id" value={member.user_id} />
+                      <input type="hidden" name="user_id" value={member.manageId} />
                       <ConfirmSubmit
                         message={`Remove ${name} from this budget?`}
                         pendingLabel="Removing…"

@@ -107,9 +107,12 @@ export function SettingsHomeView({
           <Row href="/settings/help" title="Help" detail={isDemo ? "About this demo" : "Install on iPhone, or send feedback"} />
         </ul>
 
-        <Panel title="Appearance">
-          <ThemeToggle />
-        </Panel>
+        {/* The choice is remembered by the browser, and the demo keeps nothing. */}
+        {isDemo ? null : (
+          <Panel title="Appearance">
+            <ThemeToggle />
+          </Panel>
+        )}
 
         {isDemo ? null : <SecureSignOutButton />}
       </div>

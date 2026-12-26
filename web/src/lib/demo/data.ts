@@ -153,7 +153,7 @@ export function createDemoState(today: string, now: string): DemoState {
       if (when(day) > today) return;
       add(onCard && when(day) >= cardSince ? "card" : "checking", when(day), payee, -cents, category);
     };
-    for (const day of [1, 15]) if (when(day) <= today) add("checking", when(day), "Northwind Payroll", 141_000, null);
+    add("checking", when(1), "Northwind Payroll", 282_000, null);
     for (const [payee, category, day, low, high] of REGULAR) spend(day, payee, category, between(low, high), false);
     for (const [payee, category, often, low, high] of VARIED) {
       const count = Math.floor(often) + (random() < often % 1 ? 1 : 0);
@@ -212,7 +212,9 @@ export function createDemoState(today: string, now: string): DemoState {
     const left = leftAfter(month);
     if (left > 0) assigned[`${emergency}${month}`] = left;
   }
-  // Early in a month the next paycheck isn't in yet; the opening savings cover it.
-  assigned[`${emergency}${months[0]}`]! += leftAfter(liveMonth);
+  // This month's plan can cost more than the paycheck; the opening savings cover it.
+  const rest = leftAfter(liveMonth);
+  if (rest > 0) assigned[`${emergency}${liveMonth}`] = rest;
+  else assigned[`${emergency}${months[0]}`]! += rest;
   return state;
 }

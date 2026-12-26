@@ -29,14 +29,18 @@ export default async function PeopleSettingsPage({ searchParams }: { searchParam
 
   return (
     <PeopleSettingsView
-      members={(members ?? []).map((member) => ({
-        id: member.id,
-        user_id: member.user_id,
-        role: member.role as BudgetRole,
-        name: names.get(member.user_id) ?? "",
-      }))}
+      members={(members ?? []).map((member) => {
+        const isYou = member.user_id === user.id;
+        const canManage = canAdmin && !isYou && (isOwner || member.role !== "owner");
+        return {
+          id: member.id,
+          role: member.role as BudgetRole,
+          name: names.get(member.user_id) ?? "",
+          isYou,
+          manageId: canManage ? member.user_id : null,
+        };
+      })}
       invites={waiting.map(({ id, role: invited, expires_at }) => ({ id, role: invited, expires_at }))}
-      userId={user.id}
       canAdmin={canAdmin}
       isOwner={isOwner}
       flash={flash}

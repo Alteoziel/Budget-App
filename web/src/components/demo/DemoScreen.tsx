@@ -171,7 +171,11 @@ function DemoSettings({ state, detail }: { state: DemoState; detail?: string }) 
     : [];
   if (detail === "bank") return <BankSettingsView banks={banks} canConnect={false} />;
   if (detail === "people") {
-    return <PeopleSettingsView members={state.members} invites={[]} userId={DEMO_USER_ID} canAdmin isOwner />;
+    const members = state.members.map(({ user_id, ...member }) => {
+      const isYou = user_id === DEMO_USER_ID;
+      return { ...member, isYou, manageId: isYou ? null : user_id };
+    });
+    return <PeopleSettingsView members={members} invites={[]} canAdmin isOwner />;
   }
   if (detail === "changes") return <ChangesView changes={state.changes} />;
   if (detail === "budget") {
