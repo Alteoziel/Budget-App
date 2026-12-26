@@ -5,6 +5,12 @@ export type InsightsDataset = {
   /** Every month from the first with history to this one, oldest first. */
   months: string[];
   partialFrom: string | null;
+  /** The day this was put together, for “so far” and “due soon”. */
+  today: string;
+  /** What the accounts in the total add up to now, card debt taken off. */
+  cashCents: number;
+  /** Months known only as YNAB totals: no days, shops or single purchases. */
+  totalsOnly: number[];
   accounts: string[];
   categories: Array<{ name: string; income: boolean }>;
   payees: string[];
@@ -63,8 +69,21 @@ export function categoryTotals(
     .sort((a, b) => b.cents - a.cents || a.name.localeCompare(b.name));
 }
 
-const isoDay = (month: string, day: number) => `${month}-${String(day).padStart(2, "0")}`;
-const newestFirst = (a: InsightsTxn, b: InsightsTxn) =>
+export const isoDay = (month: string, day: number) => `${month}-${String(day).padStart(2, "0")}`;
+/** Complete months before this one, newest last, to compare it with. */
+export function monthsToCompare(data: InsightsDataset, month: number, itemisedOnly = false): number[] {
+  const partial = data.partialFrom?.slice(0, 7);
+  const spent = monthTotals(data);
+  return spent
+    .flatMap((total, m) =>
+      m < month && total.month !== partial && total.spentCents > 0 && !(itemisedOnly && data.totalsOnly.includes(m))
+        ? [m]
+        : [],
+    )
+    .slice(-6);
+}
+
+export const newestFirst = (a: InsightsTxn, b: InsightsTxn) =>
   b.occurredOn.localeCompare(a.occurredOn) || Math.abs(b.amountCents) - Math.abs(a.amountCents);
 
 export function categoryTransactions(
@@ -100,11 +119,8 @@ export function leftOutTransactions(data: InsightsDataset, month: number): Insig
 
 /** Average spending over up to six complete months before this one. */
 export function usualSpending(data: InsightsDataset, month: number): number | null {
-  const partial = data.partialFrom?.slice(0, 7);
-  const before = monthTotals(data)
-    .slice(0, month)
-    .filter((total) => total.month !== partial && total.spentCents > 0)
-    .slice(-6);
+  const before = monthsToCompare(data, month);
   if (before.length < 2) return null;
-  return Math.round(before.reduce((sum, t) => sum + t.spentCents, 0) / before.length);
+  const totals = monthTotals(data);
+  return Math.round(before.reduce((sum, m) => sum + totals[m]!.spentCents, 0) / before.length);
 }

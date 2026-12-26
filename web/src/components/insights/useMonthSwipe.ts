@@ -39,7 +39,9 @@ export function useMonthSwipe({
       if (event.touches.length > 1) return cancel();
       const { clientX: x, clientY: y } = event.touches[0]!;
       // A pop-up is part of this component but not of this element.
-      const inside = ref.current?.contains(event.target as Node);
+      const target = event.target as Element;
+      // The month chart slides by itself.
+      const inside = ref.current?.contains(target) && !target.closest("[data-slides-itself]");
       const atEdge = x < EDGE_PX || x > window.innerWidth - EDGE_PX;
       if (ref.current) ref.current.style.transform = "";
       const started = inside && !atEdge ? { x, y, dx: 0, sideways: false } : null;

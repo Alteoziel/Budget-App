@@ -118,7 +118,8 @@ try {
   assert.equal(real.rows.some((row) => row.payee === "Total Income"), false);
   console.log(`real reflect fixture: ${real.rows.length} transaction rows`);
 } catch (error) {
-  if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  // Some build machines have a /home/ubuntu that can't be read, which also means it isn't there.
+  if (!["ENOENT", "EACCES"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
 }
 
 console.log("ynab-csv.test.ts: ok");
