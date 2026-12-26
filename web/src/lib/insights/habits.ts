@@ -209,7 +209,11 @@ export type RegularPayment = {
 
 /** Everything one place charged on one day. */
 type Charge = { on: string; cents: number; rows: number[] };
-type Pattern = Pick<RegularPayment, "every" | "nextOn" | "after" | "perYear"> & { charges: Charge[] };
+type Pattern = Pick<RegularPayment, "every" | "nextOn" | "after" | "perYear"> & {
+  charges: Charge[];
+  /** Comes on nearly the same day each time, as bills do and shopping doesn’t. */
+  steady: boolean;
+};
 
 const near = (a: number, b: number, share: number) => Math.abs(a - b) <= Math.abs(b) * share;
 const mostly = <T,>(values: T[], test: (value: T) => boolean, share = 0.7) =>
@@ -254,6 +258,7 @@ function monthly(all: Charge[], today: number): Pattern | null {
     every: "month",
     perYear: 12,
     charges: list,
+    steady: mostly(months, (m) => Math.abs(dayNumber(found.get(m)!.on) - dayNumber(dateIn(m, day))) <= 2, 0.8),
     nextOn: dateIn(months.at(-1)! + 1, day),
     after: (iso) => dateIn(Number(iso.slice(0, 4)) * 12 + Number(iso.slice(5, 7)), day),
   };
@@ -299,7 +304,7 @@ function otherRhythm(charges: Charge[]): Pattern | null {
       year: (iso) => addMonths(iso, 12),
     };
     const perYear = { week: 52, "two weeks": twiceAMonth ? 24 : 26, month: 12, "three months": 4, "six months": 2, year: 1 };
-    return { every, perYear: perYear[every], charges, nextOn: step[every](latest), after: step[every] };
+    return { every, perYear: perYear[every], charges, steady: true, nextOn: step[every](latest), after: step[every] };
   }
   return null;
 }
@@ -383,7 +388,7 @@ export function regularPayments(data: InsightsDataset): RegularPayment[] {
       const { every, nextOn, after, perYear, charges } = pattern;
       if (dayNumber(nextOn) < today - (perYear > 12 ? 5 : 10)) return; // probably cancelled
       const cost = price(charges.slice(-6).map((charge) => charge.cents), every);
-      if (cost.varies && (charges.length < 4 || NOT_A_PLACE.test(place))) return;
+      if (cost.varies && (charges.length < 4 || !pattern.steady || NOT_A_PLACE.test(place))) return;
       const used = charges.flatMap((charge) => charge.rows);
       found.push({
         key: `${place}|${n}`,
