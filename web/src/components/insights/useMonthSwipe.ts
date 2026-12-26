@@ -41,7 +41,18 @@ export function useMonthSwipe({
       // A pop-up is part of this component but not of this element.
       const inside = ref.current?.contains(event.target as Node);
       const atEdge = x < EDGE_PX || x > window.innerWidth - EDGE_PX;
-      drag.current = inside && !atEdge ? { x, y, dx: 0, sideways: false } : null;
+      if (ref.current) ref.current.style.transform = "";
+      const started = inside && !atEdge ? { x, y, dx: 0, sideways: false } : null;
+      drag.current = started;
+      if (!started) return;
+      // If the touched row disappears mid-swipe (someone else's edit arriving),
+      // only that row hears the finger lift. Let React's handler go first.
+      const lifted = () =>
+        setTimeout(() => {
+          if (drag.current === started) cancel();
+        });
+      event.target.addEventListener("touchend", lifted, { once: true });
+      event.target.addEventListener("touchcancel", lifted, { once: true });
     },
     onTouchMove(event: React.TouchEvent) {
       const current = drag.current;
