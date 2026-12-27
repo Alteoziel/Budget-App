@@ -427,9 +427,35 @@ export type Cushion = {
   leftOut: string[];
 };
 
+const CONTRIBUTION_DAYS = 5;
+
+/** Unsorted money that left one account and arrived in a retirement one: saved, not spent. */
+function contributions(data: InsightsDataset): Set<number> {
+  const dateOf = (row: Row) => dayNumber(isoDay(data.months[row[0]]!, row[4]));
+  const isRetirement = new Set(data.retirement);
+  const deposits = data.rows
+    .filter((row) => isRetirement.has(row[1]) && row[3] > 0)
+    .map((row) => ({ cents: row[3], on: dateOf(row) }));
+  const found = new Set<number>();
+  if (deposits.length === 0) return found;
+  data.rows.forEach((row, i) => {
+    if (row[3] >= 0 || row[2] >= 0 || isRetirement.has(row[1])) return;
+    const on = dateOf(row);
+    const match = deposits.findIndex((d) => d.cents === -row[3] && Math.abs(d.on - on) <= CONTRIBUTION_DAYS);
+    if (match < 0) return;
+    deposits.splice(match, 1);
+    found.add(i);
+  });
+  return found;
+}
+
 /** Retirement money can't be lived on, so neither it nor its earnings count. */
 export function cushion(data: InsightsDataset): Cushion | null {
-  const everyday = { ...data, rows: data.rows.filter((row) => !data.retirement.includes(row[1])) };
+  const saved = contributions(data);
+  const everyday = {
+    ...data,
+    rows: data.rows.filter((row, i) => !data.retirement.includes(row[1]) && !saved.has(i)),
+  };
   const compare = monthsToCompare(everyday, data.months.length - 1);
   if (compare.length < 2 || data.cashCents <= 0) return null;
   const totals = monthTotals(everyday);

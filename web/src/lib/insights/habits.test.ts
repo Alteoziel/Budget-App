@@ -187,18 +187,28 @@ assert.equal(placeKey("1234"), "1234");
   );
   assert.deepEqual(plain.leftOut, []);
   assert.deepEqual(cushion(withIra), { ...plain, leftOut: ["Roth IRA"] });
+  // Money put into retirement is saved, not spent, whatever the bank calls it.
+  const paidIn = buildInsightsDataset(
+    [...rows, ...months(6, 8).flatMap((m) => [row(`${m}-10`, -400, "Vanguard Buy Investment"), row(`${m}-12`, 400, "Contribution", { account_id: "ira" })])],
+    [...accounts, { id: "ira", name: "Roth IRA", account_type: "other" }], categories, "2026-09-15",
+  );
+  assert.equal(cushion(paidIn)!.keptCents, plain.keptCents);
+  assert.equal(cushion(paidIn)!.cashCents, plain.cashCents - 120000);
 }
 {
   const is = (name: string, account_type = "other") => isRetirementAccount({ name, account_type });
-  for (const name of ["Roth IRA", "ACME 401(k)", "401K Plan", "My 401k", "403(b)", "457 b", "Thrift Savings Plan", "Retirement", "SEP-IRA", "Pension", "Traditional", "Rollover ·1234"]) {
+  for (const name of ["Roth IRA", "ACME 401(k)", "401K Plan", "My 401k", "403(b)", "457 b", "Thrift Savings Plan", "Retirement", "SEP-IRA", "Pension", "Traditional", "Rollover ·1234", "401-k", "403-b", "401kPlan", "Roth401k", "RothIRA", "IRAs", "PERSONAL_RETIREMENT", "Deferred Compensation", "Profit Sharing Plan", "SEP", "SIMPLE", "Contributory", "TIAA Traditional IRA"]) {
     assert.equal(is(name), true, name);
   }
   assert.equal(is("Retirement savings", "savings"), true);
   assert.equal(is("401k", "checking"), true);
-  for (const name of ["Checking", "Savings ·4013", "Ira’s Checking", "Ira's Savings", "Miracle Fund", "Rothschild St house", "Brokerage", "HSA"]) {
+  for (const name of ["Checking", "Savings ·4013", "Ira’s Checking", "Ira's Savings", "Miracle Fund", "Rothschild St house", "Brokerage", "HSA", "Traditional Brokerage", "Individual"]) {
     assert.equal(is(name), false, name);
   }
-  assert.equal(is("Traditional Savings", "savings"), false);
+  for (const name of ["Ira Checking", "Ira Smith Checking", "Ira & Ann Savings", "Joan Roth Savings", "Retired Military Checking", "Ira’s Checking", "Traditional Savings", "Simple Checking"]) {
+    assert.equal(is(name, "checking"), false, name);
+  }
+  for (const name of ["Roth IRA", "IRA CD", "IRA Savings", "IRA", "Roth Savings"]) assert.equal(is(name, "savings"), true, name);
   assert.equal(is("Retirement Rewards Card", "credit"), false);
 }
 console.log("habits.test.ts: ok");

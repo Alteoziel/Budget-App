@@ -1,8 +1,20 @@
-/** Names banks give retirement accounts. */
-const RETIREMENT =
-  /\b(retire(ment|d)?|401\s?\(?[ak]\)?|403\s?\(?b\)?|457\s?\(?b\)?|ira(?!['’]s)|roth|sep[- ]ira|tsp|thrift savings|pension|annuity|keogh)(?![a-z0-9])/i;
-/** Too ordinary to go by, unless the bank also says it is an investment. */
-const RETIREMENT_IF_OTHER = /\b(traditional|rollover|employer plan)\b/i;
+/** Plainly retirement, whatever kind of account the bank calls it. */
+const ALWAYS =
+  /\b(retirement|40[13] ?[abk]|457 ?b?|(roth|sep|simple|rollover|traditional|inherited) iras?|thrift savings|tsp|pension|annuity|keogh|deferred comp(ensation)?)\b/;
+/** Ira and Roth are people's names too, so an everyday account needs more than that. */
+const EVERYDAY = /^roth\b|\biras?( (cd|certificate|savings|share|money market|account|plan|\d+)\b|$)/;
+/** Enough when the bank also says it isn't a checking or savings account. */
+const INVESTMENT =
+  /\b(iras?(?!['’]s| &)|roth|sep|simple|rollover|contributory|profit sharing|employer plan)\b|^traditional\b(?!.*\bbrokerage\b)/;
+
+/** “RothIRA”, “401(k)” and “PERSONAL_RETIREMENT” as plain words. */
+const plainWords = (name: string) =>
+  name
+    .replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2")
+    .replace(/(\p{L})(\d)/gu, "$1 $2")
+    .replace(/[^\p{L}\p{N}&'’]+/gu, " ")
+    .trim()
+    .toLowerCase();
 
 /**
  * Whether an account is retirement money, which isn't there to live on. The app
@@ -10,8 +22,6 @@ const RETIREMENT_IF_OTHER = /\b(traditional|rollover|employer plan)\b/i;
  */
 export function isRetirementAccount(account: { name: string; account_type: string }): boolean {
   if (account.account_type === "credit") return false;
-  return (
-    RETIREMENT.test(account.name) ||
-    (account.account_type === "other" && RETIREMENT_IF_OTHER.test(account.name))
-  );
+  const name = plainWords(account.name);
+  return ALWAYS.test(name) || (account.account_type === "other" ? INVESTMENT : EVERYDAY).test(name);
 }
