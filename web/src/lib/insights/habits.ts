@@ -423,13 +423,22 @@ export type Cushion = {
   months: number;
   /** What is usually left at the end of a month; negative when overspending. */
   keptCents: number;
+  /** Retirement accounts, by name, that aren't part of it. */
+  leftOut: string[];
 };
 
+/** Retirement money can't be lived on, so neither it nor its earnings count. */
 export function cushion(data: InsightsDataset): Cushion | null {
-  const compare = monthsToCompare(data, data.months.length - 1);
+  const everyday = { ...data, rows: data.rows.filter((row) => !data.retirement.includes(row[1])) };
+  const compare = monthsToCompare(everyday, data.months.length - 1);
   if (compare.length < 2 || data.cashCents <= 0) return null;
-  const totals = monthTotals(data);
+  const totals = monthTotals(everyday);
   const spent = average(compare.map((m) => totals[m]!.spentCents));
   const income = average(compare.map((m) => totals[m]!.incomeCents));
-  return { cashCents: data.cashCents, months: data.cashCents / spent, keptCents: Math.round(income - spent) };
+  return {
+    cashCents: data.cashCents,
+    months: data.cashCents / spent,
+    keptCents: Math.round(income - spent),
+    leftOut: data.retirement.map((account) => data.accounts[account]!),
+  };
 }

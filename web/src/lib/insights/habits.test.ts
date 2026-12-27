@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { buildInsightsDataset } from "@/lib/insights/build";
 import type { LedgerRow } from "@/lib/insights/clean";
+import { isRetirementAccount } from "@/lib/insights/retirement";
 import {
   categoryChanges,
   cushion,
@@ -175,5 +176,29 @@ assert.equal(placeKey("1234"), "1234");
   assert.equal(result.keptCents, Math.round((900000 + 50000 - 700000) / 3));
   assert.ok(Math.abs(result.months - 200000 / (700000 / 3)) < 1e-9);
   assert.equal(cushion(build([row("2026-07-01", -5), row("2026-08-01", -5)])), null);
+}
+// Retirement money and what it earns stay out of the cushion.
+{
+  const rows = months(6, 8).flatMap((m) => [row(`${m}-01`, 3000, "Payroll"), row(`${m}-02`, -2000, "Shop", food)]);
+  const plain = cushion(build(rows))!;
+  const withIra = buildInsightsDataset(
+    [...rows, row("2026-06-05", 50000, "Rollover in", { account_id: "ira" }), row("2026-07-05", 90, "Dividend", { account_id: "ira" })],
+    [...accounts, { id: "ira", name: "Roth IRA", account_type: "other" }], categories, "2026-09-15",
+  );
+  assert.deepEqual(plain.leftOut, []);
+  assert.deepEqual(cushion(withIra), { ...plain, leftOut: ["Roth IRA"] });
+}
+{
+  const is = (name: string, account_type = "other") => isRetirementAccount({ name, account_type });
+  for (const name of ["Roth IRA", "ACME 401(k)", "401K Plan", "My 401k", "403(b)", "457 b", "Thrift Savings Plan", "Retirement", "SEP-IRA", "Pension", "Traditional", "Rollover ·1234"]) {
+    assert.equal(is(name), true, name);
+  }
+  assert.equal(is("Retirement savings", "savings"), true);
+  assert.equal(is("401k", "checking"), true);
+  for (const name of ["Checking", "Savings ·4013", "Ira’s Checking", "Ira's Savings", "Miracle Fund", "Rothschild St house", "Brokerage", "HSA"]) {
+    assert.equal(is(name), false, name);
+  }
+  assert.equal(is("Traditional Savings", "savings"), false);
+  assert.equal(is("Retirement Rewards Card", "credit"), false);
 }
 console.log("habits.test.ts: ok");

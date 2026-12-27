@@ -7,8 +7,10 @@ export type InsightsDataset = {
   partialFrom: string | null;
   /** The day this was put together, for “so far” and “due soon”. */
   today: string;
-  /** What the accounts in the total add up to now, card debt taken off. */
+  /** What the accounts in the total add up to now, less card debt and retirement. */
   cashCents: number;
+  /** Which accounts are retirement money. */
+  retirement: number[];
   /** Months known only as YNAB totals: no days, shops or single purchases. */
   totalsOnly: number[];
   accounts: string[];
