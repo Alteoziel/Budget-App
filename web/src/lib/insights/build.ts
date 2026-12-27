@@ -1,4 +1,5 @@
 import { cleanLedger, type LedgerAccount, type LedgerRow } from "@/lib/insights/clean";
+import { isRetirementAccount } from "@/lib/insights/retirement";
 import type { InsightsDataset } from "@/lib/insights/month";
 
 function monthsBetween(first: string, last: string): string[] {
@@ -33,7 +34,9 @@ export function buildInsightsDataset(
   const monthIndex = new Map(months.map((month, i) => [month, i]));
   const accountIndex = new Map(accounts.map((a, i) => [a.id, i]));
   const isCard = new Set(accounts.filter((a) => a.account_type === "credit").map((a) => a.id));
-  const inTotal = new Set(accounts.filter((a) => a.include_in_total !== false).map((a) => a.id));
+  const inCushion = new Set(
+    accounts.filter((a) => a.include_in_total !== false && !isRetirementAccount(a)).map((a) => a.id),
+  );
   const categoryIndex = new Map(categories.map((c, i) => [c.id, i]));
 
   // A category that mostly brings money in (“Paycheck”) is income. In any other
@@ -65,7 +68,8 @@ export function buildInsightsDataset(
     months,
     partialFrom,
     today,
-    cashCents: ledger.reduce((sum, row) => (inTotal.has(row.account_id) ? sum + row.amount_cents : sum), 0),
+    cashCents: ledger.reduce((sum, row) => (inCushion.has(row.account_id) ? sum + row.amount_cents : sum), 0),
+    retirement: accounts.flatMap((a, i) => (isRetirementAccount(a) ? [i] : [])),
     totalsOnly: [
       ...new Set(
         counted.flatMap((row) =>

@@ -156,7 +156,7 @@ export function PaymentRow({
 }
 
 export function CushionCard({ cushion }: { cushion: Cushion }) {
-  const { months, keptCents, cashCents } = cushion;
+  const { months, keptCents, cashCents, leftOut } = cushion;
   const length =
     months < 1
       ? `about ${Math.max(1, Math.round(months * 30))} days`
@@ -186,6 +186,11 @@ export function CushionCard({ cushion }: { cushion: Cushion }) {
           </>
         )}
       </p>
+      {leftOut.length > 0 ? (
+        <p className="mt-1 text-[13px] text-ink-600">
+          Retirement isn’t counted: {new Intl.ListFormat("en-US").format(leftOut)}.
+        </p>
+      ) : null}
     </section>
   );
 }
