@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { cache } from "react";
 import { supabaseAuthOptions } from "@/lib/supabase/auth-options";
 import { getSupabaseEnv } from "@/lib/supabase/env";
+import { retryFetch } from "@/lib/supabase/retry-fetch";
 
 /** One Supabase server client per request (deduped across layout + pages). */
 export const createClient = cache(async () => {
@@ -24,6 +25,7 @@ export const createClient = cache(async () => {
         }
       },
     },
+    global: { fetch: retryFetch },
     auth: supabaseAuthOptions,
   });
 });
