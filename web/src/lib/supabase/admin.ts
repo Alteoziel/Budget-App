@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { supabaseAuthOptions } from "@/lib/supabase/auth-options";
 import { getSupabaseEnv } from "@/lib/supabase/env";
+import { retryFetch } from "@/lib/supabase/retry-fetch";
 
 /**
  * Elevated backend client for cron / webhooks (bypasses RLS).
@@ -18,6 +19,7 @@ export function createServiceClient() {
     );
   }
   return createClient(url, secretKey, {
+    global: { fetch: retryFetch },
     auth: {
       ...supabaseAuthOptions,
       persistSession: false,
