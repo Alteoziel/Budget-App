@@ -12,7 +12,8 @@ async function isTokenTooNew(response: Response): Promise<boolean> {
   if (response.status !== 401) return false;
   try {
     const body = (await response.clone().json()) as { code?: string; message?: string };
-    return body.code === "PGRST303" && /issued at future/i.test(body.message ?? "");
+    // Older versions say it as PGRST301 "JWTIssuedAtFuture".
+    return /^PGRST30\d$/.test(body.code ?? "") && /issued ?at ?future/i.test(body.message ?? "");
   } catch {
     return false;
   }
@@ -30,7 +31,9 @@ export const retryFetch: typeof fetch = async (input, init) => {
   for (const wait of WAITS_MS) {
     if (!(await isTokenTooNew(response))) break;
     await sleep(wait);
-    response = await fetch(input, init);
+    // While a page renders, Next.js answers a repeated read from memory, which
+    // would be the same refusal again. A request with a signal is always sent.
+    response = await fetch(input, { ...init, signal: init?.signal ?? new AbortController().signal });
   }
   return response;
 };
